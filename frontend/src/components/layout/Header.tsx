@@ -6,9 +6,30 @@ import type { Preset } from "../../types";
 
 interface HeaderProps {
   onOpenSettings: (tab?: string) => void;
+  /** Toggle (with onToggle) or read-only badge for temporary chats; omit to hide. */
+  temporary?: { active: boolean; onToggle?: () => void };
 }
 
-export default function Header({ onOpenSettings }: HeaderProps) {
+function TemporaryIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="13"
+      height="13"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeDasharray="3 3"
+      aria-hidden="true"
+    >
+      <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+    </svg>
+  );
+}
+
+export default function Header({ onOpenSettings, temporary }: HeaderProps) {
   const { config, setConfig, sidebarOpen, toggleSidebar, user } = useApp();
   const isAdmin = !!user?.is_admin;
 
@@ -171,8 +192,34 @@ export default function Header({ onOpenSettings }: HeaderProps) {
         </div>
       </div>
 
-      {/* Right: nothing here — controls are in top-right fixed */}
-      <div className="flex items-center gap-3" />
+      {/* Right: temporary chat toggle / badge */}
+      <div className="flex items-center gap-3">
+        {temporary?.onToggle ? (
+          <button
+            onClick={temporary.onToggle}
+            aria-pressed={temporary.active}
+            title="Temporary chats aren't saved to your history and don't use or update memory"
+            className={`flex items-center gap-[0.35rem] border rounded-lg cursor-pointer text-[0.78rem] font-medium font-[inherit] px-[0.6rem] py-[0.3rem] transition-all ${
+              temporary.active
+                ? "bg-accent/10 border-accent/50 text-accent"
+                : "bg-bg-surface border-border text-txt-dim hover:text-txt-muted"
+            }`}
+          >
+            <TemporaryIcon />
+            Temporary chat
+          </button>
+        ) : (
+          temporary?.active && (
+            <span
+              title="Not saved to your history; doesn't use or update memory"
+              className="flex items-center gap-[0.35rem] border rounded-lg text-[0.78rem] font-medium px-[0.6rem] py-[0.3rem] bg-accent/10 border-accent/50 text-accent"
+            >
+              <TemporaryIcon />
+              Temporary chat
+            </span>
+          )
+        )}
+      </div>
     </header>
   );
 }

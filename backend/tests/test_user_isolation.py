@@ -41,6 +41,9 @@ def test_chats_are_isolated(two_users):
 
     assert chat_id not in [c["id"] for c in bob.get("/chats").json()["chats"]]
     assert bob.get(f"/chats/{chat_id}").status_code == 404
+    assert bob.get(f"/chats/{chat_id}/export").status_code == 404
+    assert bob.post(f"/chats/{chat_id}/share").status_code == 404
+    assert bob.delete(f"/chats/{chat_id}/share").status_code == 404
     assert bob.patch(f"/chats/{chat_id}/pin", json={"pinned": True}).status_code == 404
     assert bob.patch(f"/chats/{chat_id}/folder", json={"folder_id": None}).status_code == 404
 

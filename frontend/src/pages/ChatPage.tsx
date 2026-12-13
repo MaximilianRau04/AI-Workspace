@@ -76,6 +76,10 @@ export default function ChatPage() {
   const [pendingFile, setPendingFile] = useState<string | null>(null);
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
   const [errorMessages, setErrorMessages] = useState<StreamError[]>([]);
+  const [restoredDraft, setRestoredDraft] = useState<{
+    text: string;
+    key: number;
+  } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState("model");
   const [docsOpen, setDocsOpen] = useState(false);
@@ -92,6 +96,9 @@ export default function ChatPage() {
   );
   const [prompts, setPrompts] = useState<Prompt[]>([]);
   const [selectedPromptId, setSelectedPromptId] = useState<string | null>(null);
+  // Toggle on the home screen; the chat it creates is remembered by id.
+  const [temporaryMode, setTemporaryMode] = useState(false);
+  const [temporaryChatId, setTemporaryChatId] = useState<string | null>(null);
   const [activeArtifact, setActiveArtifact] = useState<{
     code: string;
     language: string;
@@ -103,9 +110,21 @@ export default function ChatPage() {
   const loadedSessionRef = useRef<string | null>(null);
 
   const { stream, abort } = useStream();
-  const { speakingId, speak, isRecording, toggleRecording } = useVoice();
+  const {
+    speakingId,
+    speak,
+    startSpeaking,
+    feedSpeech,
+    stopSpeaking,
+    isRecording,
+    toggleRecording,
+  } = useVoice();
+  const [autoRead, setAutoRead] = useState<boolean>(
+    () => localStorage.getItem("autoRead") === "true",
+  );
 
   const homeMode = !sessionId; // URL param is immediately available, avoids race with context state
+  const isTemporary = homeMode ? temporaryMode : sessionId === temporaryChatId;
 
   // ── MCP servers ──────────────────────────────────────────────────────────────
   const reloadMcpServers = useCallback(() => {
@@ -156,6 +175,7 @@ export default function ChatPage() {
 
   async function loadSession(id: string): Promise<void> {
     setLoading(true);
+    stopSpeaking(); // pair indexes restart at 0 in every chat
     setPairs([]);
     pairCounterRef.current = 0;
     setActiveArtifact(null);
@@ -184,7 +204,9 @@ export default function ChatPage() {
       }
       setPairs(newPairs);
     } catch (e) {
+      // Deleted, foreign or temporary (gone after a reload) chat: back to home.
       console.error("Load session failed:", e);
+      navigate("/", { replace: true });
     } finally {
       setLoading(false);
     }
@@ -192,16 +214,40 @@ export default function ChatPage() {
 
   // ── Send message ────────────────────────────────────────────────────────────
   const handleSend = useCallback(
-    async (text: string, editingIndex: number | null = null): Promise<void> => {
+    async (
+      text: string,
+      editingIndex: number | null = null,
+      existingImages?: string[],
+      existingFile?: string | null,
+    ): Promise<void> => {
       if (!text.trim()) return;
+
+      if (streamingPairRef.current !== null) {
+        abort();
+        stopSpeaking(streamingPairRef.current);
+      }
 
       let chatId = currentSessionId;
       if (!chatId) {
-        const data = await createChat();
-        chatId = data.id;
-        loadedSessionRef.current = chatId; // prevent useEffect from calling loadSession on the empty new chat
-        setCurrentSessionId(chatId);
-        navigate(`/c/${chatId}`, { replace: true });
+        try {
+          const data = await createChat(temporaryMode);
+          chatId = data.id;
+          if (temporaryMode) setTemporaryChatId(chatId);
+          loadedSessionRef.current = chatId; // prevent useEffect from calling loadSession on the empty new chat
+          setCurrentSessionId(chatId);
+          navigate(`/c/${chatId}`, { replace: true });
+        } catch (e) {
+          setRestoredDraft({ text, key: Date.now() });
+          setErrorMessages([
+            {
+              type: "error",
+              title: "Message could not be sent",
+              detail:
+                e instanceof Error ? e.message : "Could not start a new chat.",
+            },
+          ]);
+          return;
+        }
       }
 
       const isEdit = editingIndex !== null;
@@ -212,11 +258,13 @@ export default function ChatPage() {
         pairCounterRef.current = editingIndex as number;
       }
 
-      const fileForSend = pendingFile;
-      if (fileForSend) setPendingFile(null);
+      const fileForSend = isEdit ? (existingFile ?? null) : pendingFile;
+      if (!isEdit && fileForSend) setPendingFile(null);
 
-      const imagesForSend = pendingImages.map((img) => img.dataUrl);
-      if (imagesForSend.length) setPendingImages([]);
+      const imagesForSend = isEdit
+        ? (existingImages ?? [])
+        : pendingImages.map((img) => img.dataUrl);
+      if (!isEdit && imagesForSend.length) setPendingImages([]);
 
       const newPairIdx = pairCounterRef.current;
       pairCounterRef.current = newPairIdx + 1;
@@ -240,6 +288,7 @@ export default function ChatPage() {
         newPair,
       ]);
       streamingPairRef.current = newPairIdx;
+      if (autoRead) startSpeaking(newPairIdx);
 
       setIsStreaming(true);
       setErrorMessages([]);
@@ -254,6 +303,7 @@ export default function ChatPage() {
         isEdit ? editingIndex : null,
         {
           onChunk: (_char, fullText) => {
+            feedSpeech(newPairIdx, fullText);
             setPairs((prev) =>
               prev.map((p) =>
                 p.pairIndex === newPairIdx ? { ...p, botText: fullText } : p,
@@ -303,6 +353,7 @@ export default function ChatPage() {
             );
           },
           onDone: (fullText) => {
+            feedSpeech(newPairIdx, fullText, true);
             const elapsed = Math.round(
               (Date.now() - (thinkingStartRef.current || Date.now())) / 1000,
             );
@@ -328,7 +379,9 @@ export default function ChatPage() {
             setTokenUsage({ prompt: payload.prompt, reply: payload.reply });
           },
           onError: (payload) => {
+            stopSpeaking(newPairIdx);
             setPairs((prev) => prev.filter((p) => p.pairIndex !== newPairIdx));
+            if (!isEdit) setRestoredDraft({ text, key: Date.now() });
             setErrorMessages((prev) => [...prev, payload]);
           },
         },
@@ -338,15 +391,23 @@ export default function ChatPage() {
         selectedPromptId,
       );
 
-      setIsStreaming(false);
-      streamingPairRef.current = null;
+      if (streamingPairRef.current === newPairIdx) {
+        setIsStreaming(false);
+        streamingPairRef.current = null;
+      }
     },
     [
       currentSessionId,
       pendingFile,
       pendingImages,
       selectedPromptId,
+      temporaryMode,
+      autoRead,
+      startSpeaking,
+      feedSpeech,
+      stopSpeaking,
       stream,
+      abort,
       navigate,
       refreshSessions,
       setCurrentSessionId,
@@ -355,15 +416,25 @@ export default function ChatPage() {
 
   // ── Retry / Edit ─────────────────────────────────────────────────────────────
   const handleRetry = useCallback(
-    (pairIndex: number, text: string) => {
-      void handleSend(text, pairIndex);
+    (
+      pairIndex: number,
+      text: string,
+      images: string[],
+      attachedFile: string | null,
+    ) => {
+      void handleSend(text, pairIndex, images, attachedFile);
     },
     [handleSend],
   );
 
   const handleEdit = useCallback(
-    (pairIndex: number, newText: string) => {
-      void handleSend(newText, pairIndex);
+    (
+      pairIndex: number,
+      newText: string,
+      images: string[],
+      attachedFile: string | null,
+    ) => {
+      void handleSend(newText, pairIndex, images, attachedFile);
     },
     [handleSend],
   );
@@ -371,6 +442,8 @@ export default function ChatPage() {
   // ── Stop streaming ────────────────────────────────────────────────────────────
   function handleStop(): void {
     abort();
+    if (streamingPairRef.current !== null)
+      stopSpeaking(streamingPairRef.current);
     setIsStreaming(false);
     if (streamingPairRef.current !== null) {
       const idx = streamingPairRef.current;
@@ -389,15 +462,48 @@ export default function ChatPage() {
     }
   }
 
+  // ── Keyboard: Esc stops generating, Shift+Esc focuses the input ──────────────
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent): void {
+      if (e.key !== "Escape" || e.defaultPrevented || settingsOpen || docsOpen)
+        return;
+      const input = document.getElementById("chat-input");
+      if (e.shiftKey) {
+        e.preventDefault();
+        input?.focus();
+        return;
+      }
+      // Don't hijack Esc from an inline edit, another input, or an open menu/dialog.
+      const target = e.target as HTMLElement | null;
+      const inOtherControl =
+        target &&
+        target !== input &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable ||
+          Boolean(target.closest('[role="menu"], [role="dialog"]')));
+      if (isStreaming && !inOtherControl) {
+        e.preventDefault();
+        handleStop();
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+    // handleStop only touches setters, refs and the stable abort().
+  }, [isStreaming, settingsOpen, docsOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ── New chat ──────────────────────────────────────────────────────────────────
   function handleNewChat(): void {
     if (isStreaming) abort();
+    stopSpeaking();
     setCurrentSessionId(null);
     setPairs([]);
     setErrorMessages([]);
     pairCounterRef.current = 0;
     setSelectedPromptId(null);
     setActiveArtifact(null);
+    setTemporaryMode(false);
     navigate("/");
   }
 
@@ -489,13 +595,26 @@ export default function ChatPage() {
       <div
         className={`flex flex-col flex-1 overflow-hidden min-w-0 main-transition ${sidebarOpen ? "ml-[280px]" : "ml-0"}`}
       >
-        <Header onOpenSettings={openSettings} />
+        <Header
+          onOpenSettings={openSettings}
+          temporary={
+            homeMode
+              ? {
+                  active: temporaryMode,
+                  onToggle: () => setTemporaryMode((t) => !t),
+                }
+              : isTemporary
+                ? { active: true }
+                : undefined
+          }
+        />
 
         <div
           className={`flex-1 flex flex-col overflow-hidden ${homeMode ? "justify-center" : ""}`}
         >
           {homeMode ? (
             <HomeHero
+              temporary={isTemporary}
               onSend={(text) => {
                 void handleSend(text);
               }}
@@ -520,6 +639,7 @@ export default function ChatPage() {
               void handleSend(text);
             }}
             onStop={handleStop}
+            restoredDraft={restoredDraft}
             isStreaming={isStreaming}
             pendingFile={pendingFile}
             onRemoveFile={() => {
@@ -531,6 +651,13 @@ export default function ChatPage() {
             }}
             onRemoveImage={handleRemoveImage}
             isRecording={isRecording}
+            autoRead={autoRead}
+            onToggleAutoRead={() => {
+              const next = !autoRead;
+              setAutoRead(next);
+              localStorage.setItem("autoRead", String(next));
+              if (!next) stopSpeaking();
+            }}
             onToggleRecording={(fill) =>
               toggleRecording(
                 fill ??

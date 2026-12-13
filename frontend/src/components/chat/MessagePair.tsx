@@ -423,8 +423,18 @@ interface MessagePairProps {
   thinkingElapsed: number;
   searchQuery: string | null;
   codeResults: CodeResult[];
-  onRetry: (pairIndex: number, text: string) => void;
-  onEdit: (pairIndex: number, newText: string) => void;
+  onRetry: (
+    pairIndex: number,
+    text: string,
+    images: string[],
+    attachedFile: string | null,
+  ) => void;
+  onEdit: (
+    pairIndex: number,
+    newText: string,
+    images: string[],
+    attachedFile: string | null,
+  ) => void;
   onSpeak: (id: number, text: string) => void;
   speaking: boolean;
   onPreviewArtifact: (code: string, language: string) => void;
@@ -452,14 +462,14 @@ export default function MessagePair({
   const [editing, setEditing] = useState(false);
 
   function handleRetry() {
-    onRetry(pairIndex, userText);
+    onRetry(pairIndex, userText, images, attachedFile);
   }
   function handleEdit() {
     setEditing(true);
   }
   function handleEditSave(newText: string) {
     setEditing(false);
-    if (newText) onEdit(pairIndex, newText);
+    if (newText) onEdit(pairIndex, newText, images, attachedFile);
   }
 
   return (
@@ -554,6 +564,11 @@ export default function MessagePair({
                 title={speaking ? "Stop" : "Play"}
                 active={speaking}
                 onClick={() => onSpeak(pairIndex, botText)}
+              />
+              <ActionBtn
+                icon={<RetryIcon />}
+                title="Regenerate"
+                onClick={handleRetry}
               />
             </div>
           )}

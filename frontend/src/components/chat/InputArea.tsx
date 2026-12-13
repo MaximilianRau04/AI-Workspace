@@ -10,6 +10,9 @@ interface PendingImage {
 interface InputAreaProps {
   onSend: (text: string) => void;
   onStop: () => void;
+  restoredDraft?: { text: string; key: number } | null;
+  autoRead: boolean;
+  onToggleAutoRead: () => void;
   isStreaming: boolean;
   pendingFile: string | null;
   onRemoveFile: () => void;
@@ -110,6 +113,25 @@ interface ToolBtnProps {
   children: React.ReactNode;
 }
 
+function SpeakerIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+    </svg>
+  );
+}
+
 function ToolBtn({ onClick, title, active, danger, children }: ToolBtnProps) {
   return (
     <button
@@ -131,6 +153,9 @@ function ToolBtn({ onClick, title, active, danger, children }: ToolBtnProps) {
 export default function InputArea({
   onSend,
   onStop,
+  restoredDraft,
+  autoRead,
+  onToggleAutoRead,
   isStreaming,
   pendingFile,
   onRemoveFile,
@@ -167,6 +192,11 @@ export default function InputArea({
   useEffect(() => {
     autoResize();
   }, [text]);
+
+  useEffect(() => {
+    if (!restoredDraft?.text) return;
+    setText((prev) => (prev.trim() ? prev : restoredDraft.text));
+  }, [restoredDraft]);
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -274,6 +304,8 @@ export default function InputArea({
       <div className="flex flex-col bg-bg-surface border border-border rounded-[1.1rem] transition-all input-glow shadow-sm">
         {/* Textarea */}
         <textarea
+          id="chat-input"
+          aria-label="Message"
           ref={textareaRef}
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -332,6 +364,19 @@ export default function InputArea({
             </span>
           </ToolBtn>
 
+          {/* Read replies aloud */}
+          <ToolBtn
+            onClick={onToggleAutoRead}
+            title={
+              autoRead
+                ? "Reading replies aloud (click to turn off)"
+                : "Read replies aloud"
+            }
+            active={autoRead}
+          >
+            <SpeakerIcon />
+          </ToolBtn>
+
           {/* Spacer */}
           <div className="flex-1" />
 
@@ -373,7 +418,7 @@ export default function InputArea({
           {isStreaming ? (
             <button
               onClick={onStop}
-              title="Stop generating"
+              title="Stop generating (Esc)"
               className="w-[32px] h-[32px] rounded-full bg-bg-muted hover:bg-bg-hover border-none text-txt-muted hover:text-txt-primary flex items-center justify-center cursor-pointer transition-all flex-shrink-0"
             >
               <StopSquareIcon />

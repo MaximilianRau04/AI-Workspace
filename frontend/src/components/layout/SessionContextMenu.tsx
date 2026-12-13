@@ -1,15 +1,19 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useLayoutEffect } from "react";
 import {
   deleteChat,
+  downloadChatExport,
   moveChatToFolder,
   pinChat,
   renameChat,
+  shareChat,
+  unshareChat,
 } from "../../api/chats";
 import type { Folder, Session } from "../../types";
 
 export interface SessionContextMenuProps {
   sessionId: string;
   pinned: boolean;
+  shared: boolean;
   folderId: string | null;
   folders: Folder[];
   titleRef: React.MutableRefObject<string>;
@@ -17,6 +21,7 @@ export interface SessionContextMenuProps {
   onDeleted: () => void;
   onRenamed: (newTitle: string) => void;
   onPinToggled: (pinned: boolean) => void;
+  onSharedChanged: (shared: boolean) => void;
   onMoved: (folderId: string | null) => void;
   anchorEl: HTMLElement | null;
 }
@@ -24,6 +29,7 @@ export interface SessionContextMenuProps {
 export default function SessionContextMenu({
   sessionId,
   pinned,
+  shared,
   folderId,
   folders,
   titleRef,
@@ -31,6 +37,7 @@ export default function SessionContextMenu({
   onDeleted,
   onRenamed,
   onPinToggled,
+  onSharedChanged,
   onMoved,
   anchorEl,
 }: SessionContextMenuProps) {
@@ -39,17 +46,37 @@ export default function SessionContextMenu({
   const [renaming, setRenaming] = useState(false);
   const [pickingFolder, setPickingFolder] = useState(false);
   const [renameVal, setRenameVal] = useState("");
+  const [shareStatus, setShareStatus] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    if (anchorEl) {
-      const rect = anchorEl.getBoundingClientRect();
-      const menuWidth = 160;
-      let left = rect.right - menuWidth;
-      if (left < 4) left = 4;
-      setPos({ left, top: rect.bottom + 4 });
+  useEffect(
+    () => () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    if (!anchorEl) return;
+    const rect = anchorEl.getBoundingClientRect();
+    const menuRect = menuRef.current?.getBoundingClientRect();
+    const menuWidth = menuRect?.width || 180;
+    const menuHeight = menuRect?.height || 0;
+    const pad = 8;
+
+    let left = rect.right - menuWidth;
+    if (left < pad) left = pad;
+    if (left + menuWidth > window.innerWidth - pad) {
+      left = Math.max(pad, window.innerWidth - menuWidth - pad);
     }
-  }, [anchorEl]);
+
+    let top = rect.bottom + 4;
+    if (menuHeight && top + menuHeight > window.innerHeight - pad) {
+      top = Math.max(pad, rect.top - menuHeight - 4);
+    }
+    setPos({ left, top });
+  }, [anchorEl, pickingFolder, renaming, shared, shareStatus]);
 
   useEffect(() => {
     function handler(e: MouseEvent) {
@@ -74,6 +101,34 @@ export default function SessionContextMenu({
     onDeleted();
   }
 
+  async function handleShare(): Promise<void> {
+    let url: string;
+    try {
+      url = await shareChat(sessionId);
+      onSharedChanged(true);
+    } catch {
+      setShareStatus("Sharing failed");
+      closeTimerRef.current = setTimeout(onClose, 1200);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setShareStatus("Link copied");
+      closeTimerRef.current = setTimeout(onClose, 1200);
+    } catch {
+      // Clipboard API is unavailable over plain HTTP (e.g. LAN self-hosting): let the user copy manually.
+      window.prompt("Copy share link:", url);
+      onClose();
+    }
+  }
+
+  async function handleUnshare(): Promise<void> {
+    if (!confirm("Stop sharing? The link will stop working.")) return;
+    await unshareChat(sessionId);
+    onSharedChanged(false);
+    onClose();
+  }
+
   function startRename(): void {
     setRenameVal(titleRef.current || "");
     setRenaming(true);
@@ -96,6 +151,7 @@ export default function SessionContextMenu({
     return (
       <div
         ref={menuRef}
+        role="menu"
         style={{ position: "fixed", left: pos.left, top: pos.top, zIndex: 200 }}
         className={menuWrapCls}
         onClick={(e) => e.stopPropagation()}
@@ -188,6 +244,7 @@ export default function SessionContextMenu({
     return (
       <div
         ref={menuRef}
+        role="menu"
         style={{ position: "fixed", left: pos.left, top: pos.top, zIndex: 200 }}
         className="bg-bg-surface border border-border rounded-[0.55rem] p-1 shadow-[0_6px_24px_rgba(0,0,0,0.25)] min-w-[160px]"
         onClick={(e) => e.stopPropagation()}
@@ -310,6 +367,99 @@ export default function SessionContextMenu({
           strokeLinecap="round"
           strokeLinejoin="round"
         >
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+        </svg>
+      ),
+      label: shareStatus ?? (shared ? "Copy share link" : "Share"),
+      action: () => {
+        void handleShare();
+      },
+    },
+    ...(shared
+      ? [
+          {
+            icon: (
+              <svg
+                viewBox="0 0 24 24"
+                width="13"
+                height="13"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                <line x1="2" y1="2" x2="22" y2="22" />
+              </svg>
+            ),
+            label: "Stop sharing",
+            action: () => {
+              void handleUnshare();
+            },
+          },
+        ]
+      : []),
+    {
+      icon: (
+        <svg
+          viewBox="0 0 24 24"
+          width="13"
+          height="13"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" y1="15" x2="12" y2="3" />
+        </svg>
+      ),
+      label: "Export as Markdown",
+      action: () => {
+        downloadChatExport(sessionId, "md");
+        onClose();
+      },
+    },
+    {
+      icon: (
+        <svg
+          viewBox="0 0 24 24"
+          width="13"
+          height="13"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" y1="15" x2="12" y2="3" />
+        </svg>
+      ),
+      label: "Export as JSON",
+      action: () => {
+        downloadChatExport(sessionId, "json");
+        onClose();
+      },
+    },
+    {
+      icon: (
+        <svg
+          viewBox="0 0 24 24"
+          width="13"
+          height="13"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
           <polyline points="3 6 5 6 21 6" />
           <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
           <path d="M10 11v6M14 11v6" />
@@ -327,6 +477,7 @@ export default function SessionContextMenu({
   return (
     <div
       ref={menuRef}
+      role="menu"
       style={{ position: "fixed", left: pos.left, top: pos.top, zIndex: 200 }}
       className={menuWrapCls}
       onClick={(e) => e.stopPropagation()}

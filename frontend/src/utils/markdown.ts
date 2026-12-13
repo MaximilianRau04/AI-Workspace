@@ -1,15 +1,23 @@
+import DOMPurify from "dompurify";
 import { isArtifactLanguage } from "./artifact";
 
+function escapeHtml(text: string): string {
+  const div = document.createElement("div");
+  div.textContent = text;
+  return div.innerHTML;
+}
+
 /**
- * Render markdown to HTML using marked + hljs (loaded from CDN).
- * Returns HTML string.
+ * Render markdown to sanitized HTML using marked (loaded from CDN).
+ * Model output can carry raw HTML (e.g. injected through a web page or a
+ * document), so scripts, event handlers and javascript: links are stripped.
  */
 export function renderMarkdown(text: string): string {
-  if (typeof marked === "undefined") return text;
+  if (typeof marked === "undefined") return escapeHtml(text);
   try {
-    return marked.parse(text);
+    return DOMPurify.sanitize(marked.parse(text));
   } catch {
-    return text;
+    return escapeHtml(text);
   }
 }
 

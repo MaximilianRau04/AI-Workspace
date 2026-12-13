@@ -1,10 +1,11 @@
 import json
 import re
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, field_validator
 from starlette.concurrency import iterate_in_threadpool
 
@@ -63,6 +64,10 @@ class FolderBody(BaseModel):
     folder_id: str | None = None
 
 
+class NewChatBody(BaseModel):
+    temporary: bool = False
+
+
 # ---------------------------------------------------------------------------
 # Session management
 # ---------------------------------------------------------------------------
@@ -79,9 +84,14 @@ async def list_chats(current_user: dict = Depends(login_required)):
 
 
 @router.post("/chats")
-async def create_chat(current_user: dict = Depends(login_required)):
+async def create_chat(
+    body: NewChatBody | None = None,
+    current_user: dict = Depends(login_required),
+):
     user_id = current_user["user_id"]
-    new_sess = chat_service.create_session(user_id)
+    # shortcut: a temporary chat exists only as the user's current session, so opening
+    # another chat (also in a second tab) ends it; keep a per-user dict if that matters.
+    new_sess = chat_service.create_session(user_id, temporary=bool(body and body.temporary))
     state.set_state(user_id, {"current_session": new_sess})
     return {"id": new_sess.id}
 
@@ -162,6 +172,60 @@ async def move_to_folder(
                 raise HTTPException(status_code=404, detail="Folder not found")
         sess.folder_id = body.folder_id
     return {"ok": True}
+
+
+@router.get("/chats/{chat_id}/export")
+async def export_chat(
+    chat_id: str,
+    format: Literal["md", "json"] = "md",
+    current_user: dict = Depends(login_required),
+):
+    sess = chat_service.get_session_by_id(chat_id, current_user["user_id"])
+    if not sess:
+        raise HTTPException(status_code=404, detail="Chat not found")
+
+    if format == "json":
+        content, media_type = chat_service.export_json(sess), "application/json"
+    else:
+        content, media_type = chat_service.export_markdown(sess), "text/markdown; charset=utf-8"
+
+    name = re.sub(r"\s+", "-", re.sub(r"[^\w\- ]+", "", sess.title).strip()) or "chat"
+    disposition = f"attachment; filename=\"chat.{format}\"; filename*=UTF-8''{quote(name)}.{format}"
+    return Response(
+        content=content, media_type=media_type, headers={"Content-Disposition": disposition}
+    )
+
+
+@router.post("/chats/{chat_id}/share")
+async def share_chat(chat_id: str, current_user: dict = Depends(login_required)):
+    try:
+        token = chat_service.set_share_token(chat_id, current_user["user_id"], share=True)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    return {"token": token}
+
+
+@router.delete("/chats/{chat_id}/share")
+async def unshare_chat(chat_id: str, current_user: dict = Depends(login_required)):
+    try:
+        chat_service.set_share_token(chat_id, current_user["user_id"], share=False)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    return {"ok": True}
+
+
+@router.get("/shared/{token}")
+async def get_shared_chat(token: str):
+    """Public, no login: the read-only view behind a share link."""
+    sess = chat_service.get_shared_session(token)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Shared chat not found")
+    return {
+        "title": sess.title or "",
+        "updated_at": sess.updated_at,
+        "summary": sess.summary,
+        "messages": chat_service.public_messages(sess),
+    }
 
 
 @router.delete("/chats/{chat_id}")
@@ -285,7 +349,7 @@ async def send_message(
         extra_parts = []
         if user_data["profile"]:
             extra_parts.append(f"User profile:\n{user_data['profile']}")
-        if user_data["memory"]:
+        if user_data["memory"] and not sess.temporary:
             extra_parts.append(f"Things I've learned about this user:\n{user_data['memory']}")
         if chat_service.has_tool_history(sess.messages):
             extra_parts.append(chat_service.TOOL_HISTORY_NOTE)
@@ -335,7 +399,7 @@ async def send_message(
                 db.add(
                     UsageRecord(
                         user_id=user_id,
-                        session_id=sess.id,
+                        session_id=None if sess.temporary else sess.id,
                         provider=model_cfg.get("provider", ""),
                         model=model_cfg.get("model", ""),
                         prompt_tokens=usage_data.get("prompt", 0),
@@ -350,7 +414,7 @@ async def send_message(
                 sess.messages, sess.summary
             )
 
-        if is_first and full_reply:
+        if is_first and full_reply and not sess.temporary:
             try:
                 title = _generate_title(user_message, full_reply)
                 sess.title = title
@@ -360,7 +424,7 @@ async def send_message(
 
         chat_service.save_session(sess, user_id)
 
-        if chat_service.should_extract_memory(sess.messages):
+        if not sess.temporary and chat_service.should_extract_memory(sess.messages):
             import threading
 
             from routes.config import get_user_data, save_user_memory

@@ -27,8 +27,18 @@ function ChatSkeleton() {
 interface ChatAreaProps {
   pairs: ChatPair[];
   loading: boolean;
-  onRetry: (pairIndex: number, text: string) => void;
-  onEdit: (pairIndex: number, newText: string) => void;
+  onRetry: (
+    pairIndex: number,
+    text: string,
+    images: string[],
+    attachedFile: string | null,
+  ) => void;
+  onEdit: (
+    pairIndex: number,
+    newText: string,
+    images: string[],
+    attachedFile: string | null,
+  ) => void;
   errorMessages: StreamError[];
   onSpeak: (id: number, text: string) => void;
   speakingId: number | null;

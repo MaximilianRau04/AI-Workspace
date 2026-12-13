@@ -22,6 +22,14 @@ export interface Session {
   updated_at: string;
   pinned: boolean;
   folder_id: string | null;
+  shared?: boolean;
+}
+
+export interface SharedChat {
+  title: string;
+  updated_at: string;
+  summary?: string;
+  messages: { role: "user" | "assistant"; content: string; images: string[] }[];
 }
 
 export interface ChatDetail {

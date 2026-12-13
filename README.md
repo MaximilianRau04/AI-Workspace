@@ -158,7 +158,10 @@ The active provider and model are configured via the ⚙️ Settings button → 
 - **Code interpreter** - enable via the ➕ tools menu; the agent can write and execute code in isolated Docker containers (no network, memory/CPU limits); supported languages: Python, JavaScript, TypeScript (Deno), Bash, Ruby, PHP, Perl, Elixir, Lua, C, C++, Java, Go, Rust, C# (Mono) - Java class must be named `Main`
 - **MCP servers** - enable individual connected servers via the ➕ tools menu; connect any [MCP](https://modelcontextprotocol.io) server (folder access, GitHub, email, calendar, …) as tools for the agent over stdio, HTTP, or SSE, with built-in OAuth sign-in for remote servers that need it, see [MCP Servers](#mcp-servers) below
 - **Voice input** - microphone button (Chrome / Edge only)
-- **Voice output** - toggle via 🔇 button (powered by [edge-tts](https://github.com/rany2/edge-tts))
+- **Voice output** - play button under each reply, or the speaker button next to the mic to read replies aloud while they are generated; playback starts after the first sentence (powered by [edge-tts](https://github.com/rany2/edge-tts))
+- **Temporary chats** - toggle in the header on the start screen; not saved, not titled, and they neither use nor update the user's memory
+- **Export & share** - from a chat's ⋮ menu: download as Markdown or JSON, or create a public read-only link (`/s/<token>`) that can be revoked again
+- **Keyboard shortcuts** - `Ctrl/⌘+K` search chats, `Ctrl/⌘+Shift+O` new chat, `Esc` stop generating, `Shift+Esc` focus the input
 - **Document RAG** - upload `.txt`, `.md`, or `.pdf` files; the bot retrieves relevant passages automatically (requires Gemini API key for embeddings)
 - **Image input** - attach up to 6 images (PNG/JPEG/GIF/WebP) per message via the 🖼️ button; sent to the model's native vision API (Gemini, OpenAI, Anthropic) and kept in the conversation history for follow-up questions
 - **Configurable system prompt** - via the ⚙️ settings button

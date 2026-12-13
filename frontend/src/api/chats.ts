@@ -1,17 +1,23 @@
-import type { Session, ChatDetail } from "../types";
+import type { Session, ChatDetail, SharedChat } from "../types";
 
 export async function getChats(): Promise<{ chats: Session[] }> {
   const res = await fetch("/chats");
   return res.json() as Promise<{ chats: Session[] }>;
 }
 
-export async function createChat(): Promise<{ id: string }> {
-  const res = await fetch("/chats", { method: "POST" });
+export async function createChat(temporary = false): Promise<{ id: string }> {
+  const res = await fetch("/chats", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ temporary }),
+  });
+  if (!res.ok) throw new Error(`Could not create chat (${res.status})`);
   return res.json() as Promise<{ id: string }>;
 }
 
 export async function getChat(id: string): Promise<ChatDetail> {
   const res = await fetch(`/chats/${id}`);
+  if (!res.ok) throw new Error(`Chat not found (${res.status})`);
   return res.json() as Promise<ChatDetail>;
 }
 
@@ -30,6 +36,35 @@ export async function renameChat(
 export async function deleteChat(id: string): Promise<Record<string, unknown>> {
   const res = await fetch(`/chats/${id}`, { method: "DELETE" });
   return res.json() as Promise<Record<string, unknown>>;
+}
+
+/** Starts a file download; the server sends it as an attachment. */
+export function downloadChatExport(id: string, format: "md" | "json"): void {
+  const a = document.createElement("a");
+  a.href = `/chats/${id}/export?format=${format}`;
+  a.download = "";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+/** Shares a chat (or keeps its existing link) and returns the public URL. */
+export async function shareChat(id: string): Promise<string> {
+  const res = await fetch(`/chats/${id}/share`, { method: "POST" });
+  if (!res.ok) throw new Error(`Sharing failed (${res.status})`);
+  const { token } = (await res.json()) as { token: string };
+  return `${window.location.origin}/s/${token}`;
+}
+
+export async function unshareChat(id: string): Promise<void> {
+  const res = await fetch(`/chats/${id}/share`, { method: "DELETE" });
+  if (!res.ok) throw new Error(`Unsharing failed (${res.status})`);
+}
+
+export async function getSharedChat(token: string): Promise<SharedChat> {
+  const res = await fetch(`/shared/${encodeURIComponent(token)}`);
+  if (!res.ok) throw new Error(`Shared chat not found (${res.status})`);
+  return res.json() as Promise<SharedChat>;
 }
 
 export async function moveChatToFolder(

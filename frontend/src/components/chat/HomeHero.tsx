@@ -1,5 +1,6 @@
 interface HomeHeroProps {
   onSend: (text: string) => void;
+  temporary?: boolean;
 }
 
 const suggestions = [
@@ -9,7 +10,7 @@ const suggestions = [
   "Review and improve my code",
 ];
 
-export default function HomeHero({ onSend }: HomeHeroProps) {
+export default function HomeHero({ onSend, temporary = false }: HomeHeroProps) {
   return (
     <div className="flex flex-col items-center justify-center gap-5 pb-6 px-4 relative">
       {/* Background radial glow */}
@@ -32,8 +33,14 @@ export default function HomeHero({ onSend }: HomeHeroProps) {
           backgroundClip: "text",
         }}
       >
-        What can I help you with?
+        {temporary ? "Temporary chat" : "What can I help you with?"}
       </h1>
+      {temporary && (
+        <p className="text-[0.9rem] text-txt-dim text-center max-w-[440px] -mt-2 relative">
+          This chat won't appear in your history, and it won't use or update
+          your memory.
+        </p>
+      )}
 
       {/* Suggestion chips */}
       <div className="flex flex-wrap items-center justify-center gap-[0.5rem] max-w-[600px] relative pointer-events-auto">

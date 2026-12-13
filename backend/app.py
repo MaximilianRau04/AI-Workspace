@@ -88,6 +88,12 @@ async def index(request: Request, session_id: str = None):
     return FileResponse(os.path.join(_serve, "index.html"))
 
 
+@app.get("/s/{token}")
+async def shared_chat_page(token: str):
+    # Share links are public; the page loads the chat from /shared/{token}.
+    return FileResponse(os.path.join(_serve, "index.html"))
+
+
 # --- Static files (catch-all, must be last) ---
 
 app.mount("/", StaticFiles(directory=_serve, html=True), name="static")

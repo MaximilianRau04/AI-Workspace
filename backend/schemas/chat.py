@@ -16,6 +16,7 @@ class SessionListItem(BaseModel):
     updated_at: str
     pinned: bool = False
     folder_id: str | None = None
+    shared: bool = False
 
 
 class ChatSessionSchema(BaseModel):
@@ -25,5 +26,7 @@ class ChatSessionSchema(BaseModel):
     summary: str = ""
     messages: list[MessageSchema] = []
     prompt_id: str | None = None
+    # Lives only in memory: never saved, never titled, never read from or written to memory.
+    temporary: bool = False
     created_at: str
     updated_at: str
