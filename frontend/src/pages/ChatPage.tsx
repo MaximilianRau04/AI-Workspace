@@ -397,6 +397,29 @@ export default function ChatPage() {
     }
   }
 
+  // ── Keyboard: Esc stops generating, Shift+Esc focuses the input ──────────────
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent): void {
+      if (e.key !== "Escape" || e.defaultPrevented || settingsOpen || docsOpen)
+        return;
+      const input = document.getElementById("chat-input");
+      if (e.shiftKey) {
+        e.preventDefault();
+        input?.focus();
+        return;
+      }
+      // Only from the page itself or the chat input, so Esc in a menu or an
+      // inline edit keeps doing its own thing.
+      if (isStreaming && (e.target === document.body || e.target === input)) {
+        e.preventDefault();
+        handleStop();
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+    // handleStop only touches setters, refs and the stable abort().
+  }, [isStreaming, settingsOpen, docsOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ── New chat ──────────────────────────────────────────────────────────────────
   function handleNewChat(): void {
     if (isStreaming) abort();

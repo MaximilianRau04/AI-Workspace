@@ -274,6 +274,8 @@ export default function InputArea({
       <div className="flex flex-col bg-bg-surface border border-border rounded-[1.1rem] transition-all input-glow shadow-sm">
         {/* Textarea */}
         <textarea
+          id="chat-input"
+          aria-label="Message"
           ref={textareaRef}
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -373,7 +375,7 @@ export default function InputArea({
           {isStreaming ? (
             <button
               onClick={onStop}
-              title="Stop generating"
+              title="Stop generating (Esc)"
               className="w-[32px] h-[32px] rounded-full bg-bg-muted hover:bg-bg-hover border-none text-txt-muted hover:text-txt-primary flex items-center justify-center cursor-pointer transition-all flex-shrink-0"
             >
               <StopSquareIcon />

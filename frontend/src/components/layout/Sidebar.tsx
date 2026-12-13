@@ -30,6 +30,10 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+  const onNewChatRef = useRef(onNewChat);
+  useEffect(() => {
+    onNewChatRef.current = onNewChat;
+  });
 
   const onFoldersPage = location.pathname.startsWith("/folders");
 
@@ -49,9 +53,13 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
 
   useEffect(() => {
     function handler(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      if (e.key === "k") {
         e.preventDefault();
         setSearchOpen(true);
+      } else if (e.shiftKey && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        onNewChatRef.current();
       }
     }
     document.addEventListener("keydown", handler);
@@ -130,7 +138,10 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
               <path d="M12 20h9" />
               <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
             </svg>
-            New chat
+            <span className="flex-1 text-left">New chat</span>
+            <kbd className="text-[0.6rem] text-txt-dim bg-bg-base border border-border rounded px-[0.35rem] py-[0.1rem] font-mono leading-none flex-shrink-0">
+              ⇧⌘O
+            </kbd>
           </button>
           <button
             onClick={() => navigate("/folders")}
