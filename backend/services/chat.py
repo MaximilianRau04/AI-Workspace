@@ -143,6 +143,49 @@ def rename_session(session_id: str, user_id: str, title: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Export (pure, no DB)
+# ---------------------------------------------------------------------------
+
+
+def _export_role(role: str) -> str:
+    return "assistant" if role == "model" else role
+
+
+def export_json(sess: ChatSessionSchema) -> str:
+    return json.dumps(
+        {
+            "title": sess.title,
+            "created_at": sess.created_at,
+            "updated_at": sess.updated_at,
+            "summary": sess.summary,
+            "messages": [
+                {
+                    "role": _export_role(m.role),
+                    "content": m.parts[0] if m.parts else "",
+                    "images": m.images,
+                }
+                for m in sess.messages
+            ],
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+
+
+def export_markdown(sess: ChatSessionSchema) -> str:
+    lines = [f"# {sess.title or 'Chat'}", ""]
+    if sess.summary:
+        # Long chats keep only their latest messages; older ones live on as this summary.
+        lines += ["> **Summary of earlier messages:** " + " ".join(sess.summary.split()), ""]
+    for m in sess.messages:
+        lines += [f"## {'You' if m.role == 'user' else 'Assistant'}", ""]
+        if m.images:
+            lines += [f"_[{len(m.images)} image(s) attached]_", ""]
+        lines += [(m.parts[0] if m.parts else "").strip(), ""]
+    return "\n".join(lines).rstrip() + "\n"
+
+
+# ---------------------------------------------------------------------------
 # Conversation logic (pure, no DB)
 # ---------------------------------------------------------------------------
 

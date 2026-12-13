@@ -1,10 +1,11 @@
 import json
 import re
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, field_validator
 from starlette.concurrency import iterate_in_threadpool
 
@@ -162,6 +163,28 @@ async def move_to_folder(
                 raise HTTPException(status_code=404, detail="Folder not found")
         sess.folder_id = body.folder_id
     return {"ok": True}
+
+
+@router.get("/chats/{chat_id}/export")
+async def export_chat(
+    chat_id: str,
+    format: Literal["md", "json"] = "md",
+    current_user: dict = Depends(login_required),
+):
+    sess = chat_service.get_session_by_id(chat_id, current_user["user_id"])
+    if not sess:
+        raise HTTPException(status_code=404, detail="Chat not found")
+
+    if format == "json":
+        content, media_type = chat_service.export_json(sess), "application/json"
+    else:
+        content, media_type = chat_service.export_markdown(sess), "text/markdown; charset=utf-8"
+
+    name = re.sub(r"[^\w\- ]+", "", sess.title).strip().replace(" ", "-") or "chat"
+    disposition = f"attachment; filename=\"chat.{format}\"; filename*=UTF-8''{quote(name)}.{format}"
+    return Response(
+        content=content, media_type=media_type, headers={"Content-Disposition": disposition}
+    )
 
 
 @router.delete("/chats/{chat_id}")

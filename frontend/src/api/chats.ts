@@ -32,6 +32,14 @@ export async function deleteChat(id: string): Promise<Record<string, unknown>> {
   return res.json() as Promise<Record<string, unknown>>;
 }
 
+/** Starts a file download; the server sends it as an attachment. */
+export function downloadChatExport(id: string, format: "md" | "json"): void {
+  const a = document.createElement("a");
+  a.href = `/chats/${id}/export?format=${format}`;
+  a.download = "";
+  a.click();
+}
+
 export async function moveChatToFolder(
   id: string,
   folderId: string | null,
