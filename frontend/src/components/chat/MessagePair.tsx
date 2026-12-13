@@ -555,6 +555,11 @@ export default function MessagePair({
                 active={speaking}
                 onClick={() => onSpeak(pairIndex, botText)}
               />
+              <ActionBtn
+                icon={<RetryIcon />}
+                title="Regenerate"
+                onClick={handleRetry}
+              />
             </div>
           )}
         </div>
