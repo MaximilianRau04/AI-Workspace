@@ -8,6 +8,7 @@ function playBlob(
   blob: Blob,
   signal: AbortSignal,
 ): Promise<void> {
+  if (blob.size === 0) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(blob);
     const finish = (err?: unknown) => {
@@ -30,6 +31,7 @@ function playBlob(
 
 interface SpeechJob {
   id: number;
+  audio: HTMLAudioElement;
   chunks: string[];
   blobs: (Promise<Blob> | undefined)[];
   playing: number; // index of the chunk playing (or next to play)
@@ -53,7 +55,7 @@ function prefetch(job: SpeechJob): void {
 /** Plays a job's chunks in order, waiting for more until it is done or aborted. */
 async function runJob(job: SpeechJob): Promise<void> {
   const { signal } = job.controller;
-  const audio = new Audio(); // one element for all chunks
+  const { audio } = job; // created during the user gesture; reused for all chunks
   signal.addEventListener("abort", () => {
     audio.pause();
     job.wake?.();
@@ -154,6 +156,7 @@ export function useVoice(): UseVoiceReturn {
       stopSpeaking();
       const job: SpeechJob = {
         id,
+        audio: new Audio(),
         chunks: [],
         blobs: [],
         playing: 0,

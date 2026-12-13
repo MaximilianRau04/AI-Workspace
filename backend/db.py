@@ -53,6 +53,10 @@ def _migrate_columns() -> None:
             if col not in existing:
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {col_def}"))
                 conn.commit()
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_sessions_share_token ON sessions (share_token)")
+        )
+        conn.commit()
         # Installs from before the admin role existed have no admin yet: promote the
         # oldest account so the owner keeps access to the global settings.
         has_admin = conn.execute(text("SELECT 1 FROM users WHERE is_admin = 1 LIMIT 1")).first()

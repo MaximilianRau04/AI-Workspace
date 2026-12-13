@@ -10,6 +10,7 @@ interface PendingImage {
 interface InputAreaProps {
   onSend: (text: string) => void;
   onStop: () => void;
+  restoredDraft?: { text: string; key: number } | null;
   autoRead: boolean;
   onToggleAutoRead: () => void;
   isStreaming: boolean;
@@ -152,6 +153,7 @@ function ToolBtn({ onClick, title, active, danger, children }: ToolBtnProps) {
 export default function InputArea({
   onSend,
   onStop,
+  restoredDraft,
   autoRead,
   onToggleAutoRead,
   isStreaming,
@@ -190,6 +192,11 @@ export default function InputArea({
   useEffect(() => {
     autoResize();
   }, [text]);
+
+  useEffect(() => {
+    if (!restoredDraft?.text) return;
+    setText((prev) => (prev.trim() ? prev : restoredDraft.text));
+  }, [restoredDraft]);
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey) {

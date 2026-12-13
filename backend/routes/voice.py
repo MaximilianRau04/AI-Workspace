@@ -48,8 +48,12 @@ async def tts(body: TTSBody, current_user: dict = Depends(login_required)):
     text = body.text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="Empty text")
+    text = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", text)
+    text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
     text = re.sub(r"[#*`_>~\[\]|]", "", text)
     text = re.sub(r"\s+", " ", text).strip()
+    if not text or not re.search(r"\w", text):
+        return Response(status_code=204)
 
     cfg = llm.load_config()
     voice = cfg.get("tts_voice") or "de-DE-ConradNeural"

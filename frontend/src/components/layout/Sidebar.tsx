@@ -36,6 +36,9 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
   });
 
   const onFoldersPage = location.pathname.startsWith("/folders");
+  const isMac =
+    typeof navigator !== "undefined" &&
+    /mac/i.test(navigator.platform || navigator.userAgent);
 
   useEffect(() => {
     if (!accountMenuOpen) return;
@@ -54,7 +57,7 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
   useEffect(() => {
     function handler(e: KeyboardEvent) {
       if (!(e.metaKey || e.ctrlKey)) return;
-      if (e.key === "k") {
+      if (e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearchOpen(true);
       } else if (e.shiftKey && e.key.toLowerCase() === "o") {
@@ -146,7 +149,7 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
             </svg>
             <span className="flex-1 text-left">New chat</span>
             <kbd className="text-[0.6rem] text-txt-dim bg-bg-base border border-border rounded px-[0.35rem] py-[0.1rem] font-mono leading-none flex-shrink-0">
-              ⇧⌘O
+              {isMac ? "⇧⌘O" : "Ctrl+⇧+O"}
             </kbd>
           </button>
           <button
@@ -187,7 +190,7 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
               Search chats…
             </span>
             <kbd className="text-[0.6rem] text-txt-dim bg-bg-base border border-border rounded px-[0.35rem] py-[0.1rem] font-mono leading-none flex-shrink-0">
-              ⌘K
+              {isMac ? "⌘K" : "Ctrl+K"}
             </kbd>
           </button>
         </div>

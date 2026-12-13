@@ -76,6 +76,10 @@ export default function ChatPage() {
   const [pendingFile, setPendingFile] = useState<string | null>(null);
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
   const [errorMessages, setErrorMessages] = useState<StreamError[]>([]);
+  const [restoredDraft, setRestoredDraft] = useState<{
+    text: string;
+    key: number;
+  } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState("model");
   const [docsOpen, setDocsOpen] = useState(false);
@@ -210,17 +214,40 @@ export default function ChatPage() {
 
   // ── Send message ────────────────────────────────────────────────────────────
   const handleSend = useCallback(
-    async (text: string, editingIndex: number | null = null): Promise<void> => {
+    async (
+      text: string,
+      editingIndex: number | null = null,
+      existingImages?: string[],
+      existingFile?: string | null,
+    ): Promise<void> => {
       if (!text.trim()) return;
+
+      if (streamingPairRef.current !== null) {
+        abort();
+        stopSpeaking(streamingPairRef.current);
+      }
 
       let chatId = currentSessionId;
       if (!chatId) {
-        const data = await createChat(temporaryMode);
-        chatId = data.id;
-        if (temporaryMode) setTemporaryChatId(chatId);
-        loadedSessionRef.current = chatId; // prevent useEffect from calling loadSession on the empty new chat
-        setCurrentSessionId(chatId);
-        navigate(`/c/${chatId}`, { replace: true });
+        try {
+          const data = await createChat(temporaryMode);
+          chatId = data.id;
+          if (temporaryMode) setTemporaryChatId(chatId);
+          loadedSessionRef.current = chatId; // prevent useEffect from calling loadSession on the empty new chat
+          setCurrentSessionId(chatId);
+          navigate(`/c/${chatId}`, { replace: true });
+        } catch (e) {
+          setRestoredDraft({ text, key: Date.now() });
+          setErrorMessages([
+            {
+              type: "error",
+              title: "Message could not be sent",
+              detail:
+                e instanceof Error ? e.message : "Could not start a new chat.",
+            },
+          ]);
+          return;
+        }
       }
 
       const isEdit = editingIndex !== null;
@@ -231,11 +258,13 @@ export default function ChatPage() {
         pairCounterRef.current = editingIndex as number;
       }
 
-      const fileForSend = pendingFile;
-      if (fileForSend) setPendingFile(null);
+      const fileForSend = isEdit ? (existingFile ?? null) : pendingFile;
+      if (!isEdit && fileForSend) setPendingFile(null);
 
-      const imagesForSend = pendingImages.map((img) => img.dataUrl);
-      if (imagesForSend.length) setPendingImages([]);
+      const imagesForSend = isEdit
+        ? (existingImages ?? [])
+        : pendingImages.map((img) => img.dataUrl);
+      if (!isEdit && imagesForSend.length) setPendingImages([]);
 
       const newPairIdx = pairCounterRef.current;
       pairCounterRef.current = newPairIdx + 1;
@@ -352,6 +381,7 @@ export default function ChatPage() {
           onError: (payload) => {
             stopSpeaking(newPairIdx);
             setPairs((prev) => prev.filter((p) => p.pairIndex !== newPairIdx));
+            if (!isEdit) setRestoredDraft({ text, key: Date.now() });
             setErrorMessages((prev) => [...prev, payload]);
           },
         },
@@ -361,8 +391,10 @@ export default function ChatPage() {
         selectedPromptId,
       );
 
-      setIsStreaming(false);
-      streamingPairRef.current = null;
+      if (streamingPairRef.current === newPairIdx) {
+        setIsStreaming(false);
+        streamingPairRef.current = null;
+      }
     },
     [
       currentSessionId,
@@ -375,6 +407,7 @@ export default function ChatPage() {
       feedSpeech,
       stopSpeaking,
       stream,
+      abort,
       navigate,
       refreshSessions,
       setCurrentSessionId,
@@ -383,15 +416,25 @@ export default function ChatPage() {
 
   // ── Retry / Edit ─────────────────────────────────────────────────────────────
   const handleRetry = useCallback(
-    (pairIndex: number, text: string) => {
-      void handleSend(text, pairIndex);
+    (
+      pairIndex: number,
+      text: string,
+      images: string[],
+      attachedFile: string | null,
+    ) => {
+      void handleSend(text, pairIndex, images, attachedFile);
     },
     [handleSend],
   );
 
   const handleEdit = useCallback(
-    (pairIndex: number, newText: string) => {
-      void handleSend(newText, pairIndex);
+    (
+      pairIndex: number,
+      newText: string,
+      images: string[],
+      attachedFile: string | null,
+    ) => {
+      void handleSend(newText, pairIndex, images, attachedFile);
     },
     [handleSend],
   );
@@ -430,9 +473,17 @@ export default function ChatPage() {
         input?.focus();
         return;
       }
-      // Only from the page itself or the chat input, so Esc in a menu or an
-      // inline edit keeps doing its own thing.
-      if (isStreaming && (e.target === document.body || e.target === input)) {
+      // Don't hijack Esc from an inline edit, another input, or an open menu/dialog.
+      const target = e.target as HTMLElement | null;
+      const inOtherControl =
+        target &&
+        target !== input &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable ||
+          Boolean(target.closest('[role="menu"], [role="dialog"]')));
+      if (isStreaming && !inOtherControl) {
         e.preventDefault();
         handleStop();
       }
@@ -588,6 +639,7 @@ export default function ChatPage() {
               void handleSend(text);
             }}
             onStop={handleStop}
+            restoredDraft={restoredDraft}
             isStreaming={isStreaming}
             pendingFile={pendingFile}
             onRemoveFile={() => {
@@ -601,11 +653,10 @@ export default function ChatPage() {
             isRecording={isRecording}
             autoRead={autoRead}
             onToggleAutoRead={() => {
-              setAutoRead((prev) => {
-                const next = !prev;
-                localStorage.setItem("autoRead", String(next));
-                return next;
-              });
+              const next = !autoRead;
+              setAutoRead(next);
+              localStorage.setItem("autoRead", String(next));
+              if (!next) stopSpeaking();
             }}
             onToggleRecording={(fill) =>
               toggleRecording(

@@ -25,13 +25,36 @@ export default function SharedChatPage() {
   const [chat, setChat] = useState<SharedChat | null>(null);
   const [failed, setFailed] = useState(false);
 
+  // Shared pages live outside AppProvider, so apply the stored or OS theme here.
   useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      const stored = localStorage.getItem("theme");
+      const isDark =
+        !stored || stored === "system" ? mq.matches : stored !== "light";
+      document.documentElement.classList.toggle("dark", isDark);
+    };
+    apply();
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setChat(null);
+    setFailed(false);
     getSharedChat(token)
       .then((data) => {
+        if (cancelled) return;
         setChat(data);
         document.title = data.title || "Shared chat";
       })
-      .catch(() => setFailed(true));
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [token]);
 
   return (
@@ -53,6 +76,15 @@ export default function SharedChatPage() {
                 Shared chat · read-only
               </p>
             </header>
+
+            {chat.summary && (
+              <div className="bg-bg-surface border border-border rounded-[0.75rem] px-4 py-3 text-[0.85rem] text-txt-muted leading-[1.5]">
+                <span className="font-medium text-txt-primary">
+                  Summary of earlier messages:{" "}
+                </span>
+                {chat.summary}
+              </div>
+            )}
 
             {chat.messages.map((m, i) =>
               m.role === "user" ? (

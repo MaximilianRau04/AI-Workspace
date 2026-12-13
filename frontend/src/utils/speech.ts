@@ -4,7 +4,10 @@ export const FIRST_CHUNK_MIN = 40;
 export const CHUNK_MIN = 250;
 
 /** Splits text at sentence ends and line breaks into chunks for sequential TTS. */
-export function splitForSpeech(text: string): string[] {
+export function splitForSpeech(
+  text: string,
+  firstMin = FIRST_CHUNK_MIN,
+): string[] {
   const sentences = text
     .split(/(?<=[.!?…:;])\s+|\n+/)
     .map((s) => s.trim())
@@ -14,7 +17,7 @@ export function splitForSpeech(text: string): string[] {
   let current = "";
   for (const sentence of sentences) {
     current = current ? `${current} ${sentence}` : sentence;
-    if (current.length >= (chunks.length ? CHUNK_MIN : FIRST_CHUNK_MIN)) {
+    if (current.length >= (chunks.length ? CHUNK_MIN : firstMin)) {
       chunks.push(current);
       current = "";
     }
@@ -48,5 +51,8 @@ export function takeSpeech(
   if (!final && speakable.trim().length < minLength) {
     return { chunks: [], consumed: 0 };
   }
-  return { chunks: splitForSpeech(speakable), consumed: end };
+  return {
+    chunks: splitForSpeech(speakable, Math.max(minLength, FIRST_CHUNK_MIN)),
+    consumed: end,
+  };
 }

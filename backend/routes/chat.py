@@ -189,7 +189,7 @@ async def export_chat(
     else:
         content, media_type = chat_service.export_markdown(sess), "text/markdown; charset=utf-8"
 
-    name = re.sub(r"[^\w\- ]+", "", sess.title).strip().replace(" ", "-") or "chat"
+    name = re.sub(r"\s+", "-", re.sub(r"[^\w\- ]+", "", sess.title).strip()) or "chat"
     disposition = f"attachment; filename=\"chat.{format}\"; filename*=UTF-8''{quote(name)}.{format}"
     return Response(
         content=content, media_type=media_type, headers={"Content-Disposition": disposition}
@@ -223,6 +223,7 @@ async def get_shared_chat(token: str):
     return {
         "title": sess.title or "",
         "updated_at": sess.updated_at,
+        "summary": sess.summary,
         "messages": chat_service.public_messages(sess),
     }
 
@@ -398,7 +399,7 @@ async def send_message(
                 db.add(
                     UsageRecord(
                         user_id=user_id,
-                        session_id=sess.id,
+                        session_id=None if sess.temporary else sess.id,
                         provider=model_cfg.get("provider", ""),
                         model=model_cfg.get("model", ""),
                         prompt_tokens=usage_data.get("prompt", 0),

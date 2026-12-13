@@ -11,6 +11,7 @@ export async function createChat(temporary = false): Promise<{ id: string }> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ temporary }),
   });
+  if (!res.ok) throw new Error(`Could not create chat (${res.status})`);
   return res.json() as Promise<{ id: string }>;
 }
 
@@ -42,7 +43,9 @@ export function downloadChatExport(id: string, format: "md" | "json"): void {
   const a = document.createElement("a");
   a.href = `/chats/${id}/export?format=${format}`;
   a.download = "";
+  document.body.appendChild(a);
   a.click();
+  a.remove();
 }
 
 /** Shares a chat (or keeps its existing link) and returns the public URL. */

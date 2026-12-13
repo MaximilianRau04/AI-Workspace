@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useLayoutEffect } from "react";
 import {
   deleteChat,
   downloadChatExport,
@@ -48,16 +48,35 @@ export default function SessionContextMenu({
   const [renameVal, setRenameVal] = useState("");
   const [shareStatus, setShareStatus] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    if (anchorEl) {
-      const rect = anchorEl.getBoundingClientRect();
-      const menuWidth = 160;
-      let left = rect.right - menuWidth;
-      if (left < 4) left = 4;
-      setPos({ left, top: rect.bottom + 4 });
+  useEffect(
+    () => () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    if (!anchorEl) return;
+    const rect = anchorEl.getBoundingClientRect();
+    const menuRect = menuRef.current?.getBoundingClientRect();
+    const menuWidth = menuRect?.width || 180;
+    const menuHeight = menuRect?.height || 0;
+    const pad = 8;
+
+    let left = rect.right - menuWidth;
+    if (left < pad) left = pad;
+    if (left + menuWidth > window.innerWidth - pad) {
+      left = Math.max(pad, window.innerWidth - menuWidth - pad);
     }
-  }, [anchorEl]);
+
+    let top = rect.bottom + 4;
+    if (menuHeight && top + menuHeight > window.innerHeight - pad) {
+      top = Math.max(pad, rect.top - menuHeight - 4);
+    }
+    setPos({ left, top });
+  }, [anchorEl, pickingFolder, renaming, shared, shareStatus]);
 
   useEffect(() => {
     function handler(e: MouseEvent) {
@@ -83,15 +102,24 @@ export default function SessionContextMenu({
   }
 
   async function handleShare(): Promise<void> {
+    let url: string;
     try {
-      const url = await shareChat(sessionId);
+      url = await shareChat(sessionId);
       onSharedChanged(true);
+    } catch {
+      setShareStatus("Sharing failed");
+      closeTimerRef.current = setTimeout(onClose, 1200);
+      return;
+    }
+    try {
       await navigator.clipboard.writeText(url);
       setShareStatus("Link copied");
+      closeTimerRef.current = setTimeout(onClose, 1200);
     } catch {
-      setShareStatus("Could not copy link");
+      // Clipboard API is unavailable over plain HTTP (e.g. LAN self-hosting): let the user copy manually.
+      window.prompt("Copy share link:", url);
+      onClose();
     }
-    setTimeout(onClose, 1200);
   }
 
   async function handleUnshare(): Promise<void> {
@@ -123,6 +151,7 @@ export default function SessionContextMenu({
     return (
       <div
         ref={menuRef}
+        role="menu"
         style={{ position: "fixed", left: pos.left, top: pos.top, zIndex: 200 }}
         className={menuWrapCls}
         onClick={(e) => e.stopPropagation()}
@@ -215,6 +244,7 @@ export default function SessionContextMenu({
     return (
       <div
         ref={menuRef}
+        role="menu"
         style={{ position: "fixed", left: pos.left, top: pos.top, zIndex: 200 }}
         className="bg-bg-surface border border-border rounded-[0.55rem] p-1 shadow-[0_6px_24px_rgba(0,0,0,0.25)] min-w-[160px]"
         onClick={(e) => e.stopPropagation()}
@@ -362,6 +392,7 @@ export default function SessionContextMenu({
               >
                 <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
                 <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                <line x1="2" y1="2" x2="22" y2="22" />
               </svg>
             ),
             label: "Stop sharing",
@@ -446,6 +477,7 @@ export default function SessionContextMenu({
   return (
     <div
       ref={menuRef}
+      role="menu"
       style={{ position: "fixed", left: pos.left, top: pos.top, zIndex: 200 }}
       className={menuWrapCls}
       onClick={(e) => e.stopPropagation()}

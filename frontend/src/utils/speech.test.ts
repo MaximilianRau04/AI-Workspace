@@ -72,4 +72,12 @@ describe("takeSpeech", () => {
     });
     expect(takeSpeech(text, true, 1).chunks).toEqual(["Schau:"]);
   });
+
+  it("respects a larger minLength for later batches instead of splitting at FIRST_CHUNK_MIN", () => {
+    const s = "Das ist ein normaler Satz mit ungefähr fünfzig Zeichen.";
+    const text = `${s} ${s} ${s} ${s} ${s} `;
+    const { chunks } = takeSpeech(text, false, 250);
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]).toBe(text.trim());
+  });
 });

@@ -28,6 +28,7 @@ export interface Session {
 export interface SharedChat {
   title: string;
   updated_at: string;
+  summary?: string;
   messages: { role: "user" | "assistant"; content: string; images: string[] }[];
 }
 

@@ -8,6 +8,7 @@ def _saved_chat(client) -> str:
     user_id = client.get("/me").json()["user_id"]
     sess = chat_service.create_session(user_id)
     sess.title = "Geteilt"
+    sess.summary = "Vorher ging es um Mathe."
     sess.messages = [
         MessageSchema(role="user", parts=["Was ist 6*7?"]),
         MessageSchema(
@@ -43,6 +44,7 @@ def test_shared_chat_is_public_and_read_only(authed_client):
     assert resp.status_code == 200
     data = resp.json()
     assert data["title"] == "Geteilt"
+    assert data["summary"] == "Vorher ging es um Mathe."
     assert data["messages"] == [
         {"role": "user", "content": "Was ist 6*7?", "images": []},
         {"role": "assistant", "content": "42", "images": []},
