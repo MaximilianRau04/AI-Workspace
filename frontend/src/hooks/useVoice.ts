@@ -1,5 +1,32 @@
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { tts, stt } from "../api/voice";
+import { splitForSpeech } from "../utils/speech";
+
+/** Plays one blob on the given element; resolves when it ends or is aborted, rejects if playback fails. */
+function playBlob(
+  audio: HTMLAudioElement,
+  blob: Blob,
+  signal: AbortSignal,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const finish = (err?: unknown) => {
+      signal.removeEventListener("abort", onAbort);
+      audio.onended = null;
+      audio.onerror = null;
+      URL.revokeObjectURL(url);
+      if (err) reject(err);
+      else resolve();
+    };
+    const onAbort = () => finish();
+    if (signal.aborted) return finish();
+    signal.addEventListener("abort", onAbort);
+    audio.onended = () => finish();
+    audio.onerror = () => finish(new Error("Audio playback failed"));
+    audio.src = url;
+    audio.play().catch(finish);
+  });
+}
 
 interface UseVoiceReturn {
   speakingId: number | null;
@@ -11,7 +38,7 @@ interface UseVoiceReturn {
 export function useVoice(): UseVoiceReturn {
   const [speakingId, setSpeakingId] = useState<number | null>(null);
   const [isRecording, setIsRecording] = useState(false);
-  const currentAudioRef = useRef<HTMLAudioElement | null>(null);
+  const speakAbortRef = useRef<AbortController | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
 
@@ -60,33 +87,57 @@ export function useVoice(): UseVoiceReturn {
     setTimeout(() => beep(440, 0.12), 80);
   }
 
+  const stopSpeaking = useCallback(() => {
+    speakAbortRef.current?.abort();
+    speakAbortRef.current = null;
+    setSpeakingId(null);
+  }, []);
+
+  useEffect(() => stopSpeaking, [stopSpeaking]);
+
   const speak = useCallback(
     async (id: number, text: string): Promise<void> => {
       const wasPlayingSameId = speakingId === id;
-      if (currentAudioRef.current) {
-        currentAudioRef.current.pause();
-        currentAudioRef.current = null;
-      }
-      setSpeakingId(null);
+      stopSpeaking();
       if (wasPlayingSameId) return;
 
+      const chunks = splitForSpeech(text);
+      if (!chunks.length) return;
+
+      const controller = new AbortController();
+      speakAbortRef.current = controller;
+      const { signal } = controller;
+      // One element for all chunks, created before any await, so browsers
+      // that tie autoplay to the click (Safari) keep allowing it.
+      const audio = new Audio();
+      signal.addEventListener("abort", () => audio.pause());
+      setSpeakingId(id);
+
+      const fetchChunk = (i: number): Promise<Blob> => {
+        const p = tts(chunks[i], signal);
+        p.catch(() => undefined); // the loop awaits it; this only avoids an unhandled rejection after a stop
+        return p;
+      };
+
       try {
-        const blob = await tts(text);
-        const url = URL.createObjectURL(blob);
-        const audio = new Audio(url);
-        currentAudioRef.current = audio;
-        setSpeakingId(id);
-        void audio.play();
-        audio.onended = () => {
-          URL.revokeObjectURL(url);
-          currentAudioRef.current = null;
-          setSpeakingId(null);
-        };
+        let next = fetchChunk(0);
+        for (let i = 0; i < chunks.length; i++) {
+          const blob = await next;
+          // Fetch the next chunk while this one plays.
+          if (i + 1 < chunks.length) next = fetchChunk(i + 1);
+          if (signal.aborted) return;
+          await playBlob(audio, blob, signal);
+        }
       } catch {
-        setSpeakingId(null);
+        /* aborted or TTS failed: just stop */
+      } finally {
+        if (speakAbortRef.current === controller) {
+          speakAbortRef.current = null;
+          setSpeakingId(null);
+        }
       }
     },
-    [speakingId],
+    [speakingId, stopSpeaking],
   );
 
   const startRecording = useCallback(
