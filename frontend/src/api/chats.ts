@@ -5,13 +5,18 @@ export async function getChats(): Promise<{ chats: Session[] }> {
   return res.json() as Promise<{ chats: Session[] }>;
 }
 
-export async function createChat(): Promise<{ id: string }> {
-  const res = await fetch("/chats", { method: "POST" });
+export async function createChat(temporary = false): Promise<{ id: string }> {
+  const res = await fetch("/chats", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ temporary }),
+  });
   return res.json() as Promise<{ id: string }>;
 }
 
 export async function getChat(id: string): Promise<ChatDetail> {
   const res = await fetch(`/chats/${id}`);
+  if (!res.ok) throw new Error(`Chat not found (${res.status})`);
   return res.json() as Promise<ChatDetail>;
 }
 

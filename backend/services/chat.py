@@ -73,7 +73,7 @@ def get_session_by_id(session_id: str, user_id: str) -> ChatSessionSchema | None
         return _orm_to_schema(sess) if sess else None
 
 
-def create_session(user_id: str) -> ChatSessionSchema:
+def create_session(user_id: str, temporary: bool = False) -> ChatSessionSchema:
     now = _now_iso()
     sess = ChatSessionSchema(
         id=str(uuid.uuid4()),
@@ -81,6 +81,7 @@ def create_session(user_id: str) -> ChatSessionSchema:
         title="",
         messages=[],
         summary="",
+        temporary=temporary,
         created_at=now,
         updated_at=now,
     )
@@ -89,6 +90,8 @@ def create_session(user_id: str) -> ChatSessionSchema:
 
 
 def save_session(session: ChatSessionSchema, user_id: str) -> None:
+    if session.temporary:
+        return
     now = _now_iso()
     session.updated_at = now
     with get_session() as db:

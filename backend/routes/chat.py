@@ -64,6 +64,10 @@ class FolderBody(BaseModel):
     folder_id: str | None = None
 
 
+class NewChatBody(BaseModel):
+    temporary: bool = False
+
+
 # ---------------------------------------------------------------------------
 # Session management
 # ---------------------------------------------------------------------------
@@ -80,9 +84,14 @@ async def list_chats(current_user: dict = Depends(login_required)):
 
 
 @router.post("/chats")
-async def create_chat(current_user: dict = Depends(login_required)):
+async def create_chat(
+    body: NewChatBody | None = None,
+    current_user: dict = Depends(login_required),
+):
     user_id = current_user["user_id"]
-    new_sess = chat_service.create_session(user_id)
+    # shortcut: a temporary chat exists only as the user's current session, so opening
+    # another chat (also in a second tab) ends it; keep a per-user dict if that matters.
+    new_sess = chat_service.create_session(user_id, temporary=bool(body and body.temporary))
     state.set_state(user_id, {"current_session": new_sess})
     return {"id": new_sess.id}
 
@@ -308,7 +317,7 @@ async def send_message(
         extra_parts = []
         if user_data["profile"]:
             extra_parts.append(f"User profile:\n{user_data['profile']}")
-        if user_data["memory"]:
+        if user_data["memory"] and not sess.temporary:
             extra_parts.append(f"Things I've learned about this user:\n{user_data['memory']}")
         if chat_service.has_tool_history(sess.messages):
             extra_parts.append(chat_service.TOOL_HISTORY_NOTE)
@@ -373,7 +382,7 @@ async def send_message(
                 sess.messages, sess.summary
             )
 
-        if is_first and full_reply:
+        if is_first and full_reply and not sess.temporary:
             try:
                 title = _generate_title(user_message, full_reply)
                 sess.title = title
@@ -383,7 +392,7 @@ async def send_message(
 
         chat_service.save_session(sess, user_id)
 
-        if chat_service.should_extract_memory(sess.messages):
+        if not sess.temporary and chat_service.should_extract_memory(sess.messages):
             import threading
 
             from routes.config import get_user_data, save_user_memory

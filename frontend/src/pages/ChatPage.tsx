@@ -92,6 +92,9 @@ export default function ChatPage() {
   );
   const [prompts, setPrompts] = useState<Prompt[]>([]);
   const [selectedPromptId, setSelectedPromptId] = useState<string | null>(null);
+  // Toggle on the home screen; the chat it creates is remembered by id.
+  const [temporaryMode, setTemporaryMode] = useState(false);
+  const [temporaryChatId, setTemporaryChatId] = useState<string | null>(null);
   const [activeArtifact, setActiveArtifact] = useState<{
     code: string;
     language: string;
@@ -106,6 +109,7 @@ export default function ChatPage() {
   const { speakingId, speak, isRecording, toggleRecording } = useVoice();
 
   const homeMode = !sessionId; // URL param is immediately available, avoids race with context state
+  const isTemporary = homeMode ? temporaryMode : sessionId === temporaryChatId;
 
   // ── MCP servers ──────────────────────────────────────────────────────────────
   const reloadMcpServers = useCallback(() => {
@@ -184,7 +188,9 @@ export default function ChatPage() {
       }
       setPairs(newPairs);
     } catch (e) {
+      // Deleted, foreign or temporary (gone after a reload) chat: back to home.
       console.error("Load session failed:", e);
+      navigate("/", { replace: true });
     } finally {
       setLoading(false);
     }
@@ -197,8 +203,9 @@ export default function ChatPage() {
 
       let chatId = currentSessionId;
       if (!chatId) {
-        const data = await createChat();
+        const data = await createChat(temporaryMode);
         chatId = data.id;
+        if (temporaryMode) setTemporaryChatId(chatId);
         loadedSessionRef.current = chatId; // prevent useEffect from calling loadSession on the empty new chat
         setCurrentSessionId(chatId);
         navigate(`/c/${chatId}`, { replace: true });
@@ -346,6 +353,7 @@ export default function ChatPage() {
       pendingFile,
       pendingImages,
       selectedPromptId,
+      temporaryMode,
       stream,
       navigate,
       refreshSessions,
@@ -398,6 +406,7 @@ export default function ChatPage() {
     pairCounterRef.current = 0;
     setSelectedPromptId(null);
     setActiveArtifact(null);
+    setTemporaryMode(false);
     navigate("/");
   }
 
@@ -489,13 +498,26 @@ export default function ChatPage() {
       <div
         className={`flex flex-col flex-1 overflow-hidden min-w-0 main-transition ${sidebarOpen ? "ml-[280px]" : "ml-0"}`}
       >
-        <Header onOpenSettings={openSettings} />
+        <Header
+          onOpenSettings={openSettings}
+          temporary={
+            homeMode
+              ? {
+                  active: temporaryMode,
+                  onToggle: () => setTemporaryMode((t) => !t),
+                }
+              : isTemporary
+                ? { active: true }
+                : undefined
+          }
+        />
 
         <div
           className={`flex-1 flex flex-col overflow-hidden ${homeMode ? "justify-center" : ""}`}
         >
           {homeMode ? (
             <HomeHero
+              temporary={isTemporary}
               onSend={(text) => {
                 void handleSend(text);
               }}
