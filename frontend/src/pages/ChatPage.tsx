@@ -106,7 +106,18 @@ export default function ChatPage() {
   const loadedSessionRef = useRef<string | null>(null);
 
   const { stream, abort } = useStream();
-  const { speakingId, speak, isRecording, toggleRecording } = useVoice();
+  const {
+    speakingId,
+    speak,
+    startSpeaking,
+    feedSpeech,
+    stopSpeaking,
+    isRecording,
+    toggleRecording,
+  } = useVoice();
+  const [autoRead, setAutoRead] = useState<boolean>(
+    () => localStorage.getItem("autoRead") === "true",
+  );
 
   const homeMode = !sessionId; // URL param is immediately available, avoids race with context state
   const isTemporary = homeMode ? temporaryMode : sessionId === temporaryChatId;
@@ -160,6 +171,7 @@ export default function ChatPage() {
 
   async function loadSession(id: string): Promise<void> {
     setLoading(true);
+    stopSpeaking(); // pair indexes restart at 0 in every chat
     setPairs([]);
     pairCounterRef.current = 0;
     setActiveArtifact(null);
@@ -247,6 +259,7 @@ export default function ChatPage() {
         newPair,
       ]);
       streamingPairRef.current = newPairIdx;
+      if (autoRead) startSpeaking(newPairIdx);
 
       setIsStreaming(true);
       setErrorMessages([]);
@@ -261,6 +274,7 @@ export default function ChatPage() {
         isEdit ? editingIndex : null,
         {
           onChunk: (_char, fullText) => {
+            feedSpeech(newPairIdx, fullText);
             setPairs((prev) =>
               prev.map((p) =>
                 p.pairIndex === newPairIdx ? { ...p, botText: fullText } : p,
@@ -310,6 +324,7 @@ export default function ChatPage() {
             );
           },
           onDone: (fullText) => {
+            feedSpeech(newPairIdx, fullText, true);
             const elapsed = Math.round(
               (Date.now() - (thinkingStartRef.current || Date.now())) / 1000,
             );
@@ -335,6 +350,7 @@ export default function ChatPage() {
             setTokenUsage({ prompt: payload.prompt, reply: payload.reply });
           },
           onError: (payload) => {
+            stopSpeaking(newPairIdx);
             setPairs((prev) => prev.filter((p) => p.pairIndex !== newPairIdx));
             setErrorMessages((prev) => [...prev, payload]);
           },
@@ -354,6 +370,10 @@ export default function ChatPage() {
       pendingImages,
       selectedPromptId,
       temporaryMode,
+      autoRead,
+      startSpeaking,
+      feedSpeech,
+      stopSpeaking,
       stream,
       navigate,
       refreshSessions,
@@ -379,6 +399,8 @@ export default function ChatPage() {
   // ── Stop streaming ────────────────────────────────────────────────────────────
   function handleStop(): void {
     abort();
+    if (streamingPairRef.current !== null)
+      stopSpeaking(streamingPairRef.current);
     setIsStreaming(false);
     if (streamingPairRef.current !== null) {
       const idx = streamingPairRef.current;
@@ -423,6 +445,7 @@ export default function ChatPage() {
   // ── New chat ──────────────────────────────────────────────────────────────────
   function handleNewChat(): void {
     if (isStreaming) abort();
+    stopSpeaking();
     setCurrentSessionId(null);
     setPairs([]);
     setErrorMessages([]);
@@ -576,6 +599,14 @@ export default function ChatPage() {
             }}
             onRemoveImage={handleRemoveImage}
             isRecording={isRecording}
+            autoRead={autoRead}
+            onToggleAutoRead={() => {
+              setAutoRead((prev) => {
+                const next = !prev;
+                localStorage.setItem("autoRead", String(next));
+                return next;
+              });
+            }}
             onToggleRecording={(fill) =>
               toggleRecording(
                 fill ??

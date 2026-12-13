@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { tts, stt } from "../api/voice";
-import { splitForSpeech } from "../utils/speech";
+import { CHUNK_MIN, FIRST_CHUNK_MIN, takeSpeech } from "../utils/speech";
 
 /** Plays one blob on the given element; resolves when it ends or is aborted, rejects if playback fails. */
 function playBlob(
@@ -28,9 +28,59 @@ function playBlob(
   });
 }
 
+interface SpeechJob {
+  id: number;
+  chunks: string[];
+  blobs: (Promise<Blob> | undefined)[];
+  playing: number; // index of the chunk playing (or next to play)
+  consumed: number; // characters of the reply already turned into chunks
+  done: boolean; // no more chunks will be added
+  wake: (() => void) | null; // resolves the player's wait for more chunks
+  controller: AbortController;
+}
+
+/** Fetches the playing chunk and the one after it, so the next is ready when this one ends. */
+function prefetch(job: SpeechJob): void {
+  const last = Math.min(job.playing + 1, job.chunks.length - 1);
+  for (let i = job.playing; i <= last; i++) {
+    if (job.blobs[i]) continue;
+    const blob = tts(job.chunks[i], job.controller.signal);
+    blob.catch(() => undefined); // awaited by runJob; avoids an unhandled rejection after a stop
+    job.blobs[i] = blob;
+  }
+}
+
+/** Plays a job's chunks in order, waiting for more until it is done or aborted. */
+async function runJob(job: SpeechJob): Promise<void> {
+  const { signal } = job.controller;
+  const audio = new Audio(); // one element for all chunks
+  signal.addEventListener("abort", () => {
+    audio.pause();
+    job.wake?.();
+  });
+  try {
+    for (; ; job.playing++) {
+      while (job.playing >= job.chunks.length && !job.done && !signal.aborted) {
+        await new Promise<void>((resolve) => (job.wake = resolve));
+        job.wake = null;
+      }
+      if (signal.aborted || job.playing >= job.chunks.length) return;
+      prefetch(job); // guarantees blobs[playing]
+      const blob = await job.blobs[job.playing]!;
+      if (signal.aborted) return;
+      await playBlob(audio, blob, signal);
+    }
+  } catch {
+    /* TTS request or playback failed: stop reading */
+  }
+}
+
 interface UseVoiceReturn {
   speakingId: number | null;
-  speak: (id: number, text: string) => Promise<void>;
+  speak: (id: number, text: string) => void;
+  startSpeaking: (id: number) => void;
+  feedSpeech: (id: number, text: string, final?: boolean) => void;
+  stopSpeaking: (id?: number) => void;
   isRecording: boolean;
   toggleRecording: (onResult: (text: string) => void) => void;
 }
@@ -38,7 +88,7 @@ interface UseVoiceReturn {
 export function useVoice(): UseVoiceReturn {
   const [speakingId, setSpeakingId] = useState<number | null>(null);
   const [isRecording, setIsRecording] = useState(false);
-  const speakAbortRef = useRef<AbortController | null>(null);
+  const jobRef = useRef<SpeechJob | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
 
@@ -87,57 +137,71 @@ export function useVoice(): UseVoiceReturn {
     setTimeout(() => beep(440, 0.12), 80);
   }
 
-  const stopSpeaking = useCallback(() => {
-    speakAbortRef.current?.abort();
-    speakAbortRef.current = null;
+  /** Stops reading; with an id, only if that message is the one being read. */
+  const stopSpeaking = useCallback((id?: number) => {
+    if (!jobRef.current || (id !== undefined && jobRef.current.id !== id))
+      return;
+    jobRef.current.controller.abort();
+    jobRef.current = null;
     setSpeakingId(null);
   }, []);
 
-  useEffect(() => stopSpeaking, [stopSpeaking]);
+  useEffect(() => () => stopSpeaking(), [stopSpeaking]);
 
-  const speak = useCallback(
-    async (id: number, text: string): Promise<void> => {
-      const wasPlayingSameId = speakingId === id;
+  /** Starts an empty speech job for `id`; fill it with feedSpeech. */
+  const startSpeaking = useCallback(
+    (id: number): void => {
       stopSpeaking();
-      if (wasPlayingSameId) return;
-
-      const chunks = splitForSpeech(text);
-      if (!chunks.length) return;
-
-      const controller = new AbortController();
-      speakAbortRef.current = controller;
-      const { signal } = controller;
-      // One element for all chunks, created before any await, so browsers
-      // that tie autoplay to the click (Safari) keep allowing it.
-      const audio = new Audio();
-      signal.addEventListener("abort", () => audio.pause());
-      setSpeakingId(id);
-
-      const fetchChunk = (i: number): Promise<Blob> => {
-        const p = tts(chunks[i], signal);
-        p.catch(() => undefined); // the loop awaits it; this only avoids an unhandled rejection after a stop
-        return p;
+      const job: SpeechJob = {
+        id,
+        chunks: [],
+        blobs: [],
+        playing: 0,
+        consumed: 0,
+        done: false,
+        wake: null,
+        controller: new AbortController(),
       };
-
-      try {
-        let next = fetchChunk(0);
-        for (let i = 0; i < chunks.length; i++) {
-          const blob = await next;
-          // Fetch the next chunk while this one plays.
-          if (i + 1 < chunks.length) next = fetchChunk(i + 1);
-          if (signal.aborted) return;
-          await playBlob(audio, blob, signal);
-        }
-      } catch {
-        /* aborted or TTS failed: just stop */
-      } finally {
-        if (speakAbortRef.current === controller) {
-          speakAbortRef.current = null;
+      jobRef.current = job;
+      setSpeakingId(id);
+      void runJob(job).finally(() => {
+        if (jobRef.current === job) {
+          jobRef.current = null;
           setSpeakingId(null);
         }
-      }
+      });
     },
-    [speakingId, stopSpeaking],
+    [stopSpeaking],
+  );
+
+  /** Queues what is new in `text` (the full reply so far); `final` queues the rest and ends the job. */
+  const feedSpeech = useCallback(
+    (id: number, text: string, final = false): void => {
+      const job = jobRef.current;
+      if (!job || job.id !== id || job.done) return;
+      const min = job.chunks.length ? CHUNK_MIN : FIRST_CHUNK_MIN;
+      const { chunks, consumed } = takeSpeech(
+        text.slice(job.consumed),
+        final,
+        min,
+      );
+      job.consumed += consumed;
+      job.chunks.push(...chunks);
+      job.done = final;
+      prefetch(job);
+      job.wake?.();
+    },
+    [],
+  );
+
+  /** Play button: reads a finished reply, or stops it if it is already playing. */
+  const speak = useCallback(
+    (id: number, text: string): void => {
+      if (speakingId === id) return stopSpeaking();
+      startSpeaking(id);
+      feedSpeech(id, text, true);
+    },
+    [speakingId, stopSpeaking, startSpeaking, feedSpeech],
   );
 
   const startRecording = useCallback(
@@ -194,5 +258,13 @@ export function useVoice(): UseVoiceReturn {
     [isRecording, startRecording, stopRecording],
   );
 
-  return { speakingId, speak, isRecording, toggleRecording };
+  return {
+    speakingId,
+    speak,
+    startSpeaking,
+    feedSpeech,
+    stopSpeaking,
+    isRecording,
+    toggleRecording,
+  };
 }
