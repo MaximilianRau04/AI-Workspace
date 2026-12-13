@@ -105,6 +105,21 @@ export function useStream(): {
           promptId,
         );
 
+        if (!res.ok) {
+          const body = (await res.json().catch(() => null)) as {
+            detail?: unknown;
+          } | null;
+          onError?.({
+            type: "error",
+            title: "Message could not be sent",
+            detail:
+              typeof body?.detail === "string"
+                ? body.detail
+                : `The server answered with status ${res.status}.`,
+          });
+          return;
+        }
+
         const reader = res.body!.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
