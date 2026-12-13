@@ -196,6 +196,37 @@ async def export_chat(
     )
 
 
+@router.post("/chats/{chat_id}/share")
+async def share_chat(chat_id: str, current_user: dict = Depends(login_required)):
+    try:
+        token = chat_service.set_share_token(chat_id, current_user["user_id"], share=True)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    return {"token": token}
+
+
+@router.delete("/chats/{chat_id}/share")
+async def unshare_chat(chat_id: str, current_user: dict = Depends(login_required)):
+    try:
+        chat_service.set_share_token(chat_id, current_user["user_id"], share=False)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    return {"ok": True}
+
+
+@router.get("/shared/{token}")
+async def get_shared_chat(token: str):
+    """Public, no login: the read-only view behind a share link."""
+    sess = chat_service.get_shared_session(token)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Shared chat not found")
+    return {
+        "title": sess.title or "",
+        "updated_at": sess.updated_at,
+        "messages": chat_service.public_messages(sess),
+    }
+
+
 @router.delete("/chats/{chat_id}")
 async def delete_chat(chat_id: str, current_user: dict = Depends(login_required)):
     user_id = current_user["user_id"]

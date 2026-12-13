@@ -16,6 +16,7 @@ class SessionListItem(BaseModel):
     updated_at: str
     pinned: bool = False
     folder_id: str | None = None
+    shared: bool = False
 
 
 class ChatSessionSchema(BaseModel):

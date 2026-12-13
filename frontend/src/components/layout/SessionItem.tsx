@@ -14,6 +14,7 @@ interface SessionItemProps {
   onDeleted: (id: string) => void;
   onRenamed: (id: string, newTitle: string) => void;
   onPinToggled: (id: string, pinned: boolean) => void;
+  onSharedChanged: (id: string, shared: boolean) => void;
   onMoved: (id: string, folderId: string | null) => void;
 }
 
@@ -28,6 +29,7 @@ export default function SessionItem({
   onDeleted,
   onRenamed,
   onPinToggled,
+  onSharedChanged,
   onMoved,
 }: SessionItemProps) {
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
@@ -80,6 +82,24 @@ export default function SessionItem({
             </svg>
           )}
           {title}
+          {session.shared && (
+            <svg
+              viewBox="0 0 24 24"
+              width="11"
+              height="11"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="text-txt-dim flex-shrink-0"
+              aria-label="Shared"
+            >
+              <title>Shared via link</title>
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+            </svg>
+          )}
         </span>
         <span className="text-[0.7rem] text-txt-dim whitespace-nowrap flex-shrink-0">
           {formatDate(session.updated_at)}
@@ -98,6 +118,7 @@ export default function SessionItem({
         <SessionContextMenu
           sessionId={session.id}
           pinned={isPinned}
+          shared={!!session.shared}
           folderId={session.folder_id}
           folders={folders}
           titleRef={titleRef}
@@ -115,6 +136,7 @@ export default function SessionItem({
             handleRenamed(newTitle);
           }}
           onPinToggled={handlePinToggled}
+          onSharedChanged={(shared) => onSharedChanged(session.id, shared)}
           onMoved={(folderId) => {
             onMoved(session.id, folderId);
           }}

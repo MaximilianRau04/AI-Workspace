@@ -1,4 +1,5 @@
 import json
+import secrets
 import uuid
 from datetime import datetime
 
@@ -57,6 +58,7 @@ def list_sessions(user_id: str) -> list[SessionListItem]:
                 updated_at=r.updated_at,
                 pinned=r.pinned,
                 folder_id=r.folder_id,
+                shared=bool(r.share_token),
             )
             for r in rows
         ]
@@ -71,6 +73,34 @@ def get_session_by_id(session_id: str, user_id: str) -> ChatSessionSchema | None
             .first()
         )
         return _orm_to_schema(sess) if sess else None
+
+
+def get_shared_session(token: str) -> ChatSessionSchema | None:
+    with get_session() as db:
+        sess = (
+            db.query(ChatSession)
+            .options(joinedload(ChatSession.messages))
+            .filter(ChatSession.share_token == token)
+            .first()
+        )
+        return _orm_to_schema(sess) if sess else None
+
+
+def set_share_token(session_id: str, user_id: str, share: bool) -> str | None:
+    """Shares (keeping an existing link) or unshares a chat. Raises LookupError if not found."""
+    with get_session() as db:
+        sess = (
+            db.query(ChatSession)
+            .filter(ChatSession.id == session_id, ChatSession.user_id == user_id)
+            .first()
+        )
+        if not sess:
+            raise LookupError(session_id)
+        if not share:
+            sess.share_token = None
+        elif not sess.share_token:
+            sess.share_token = secrets.token_urlsafe(16)
+        return sess.share_token
 
 
 def create_session(user_id: str, temporary: bool = False) -> ChatSessionSchema:
@@ -154,6 +184,18 @@ def _export_role(role: str) -> str:
     return "assistant" if role == "model" else role
 
 
+def public_messages(sess: ChatSessionSchema) -> list[dict]:
+    """Messages as others may see them: no tool calls, which can hold raw tool output."""
+    return [
+        {
+            "role": _export_role(m.role),
+            "content": m.parts[0] if m.parts else "",
+            "images": m.images,
+        }
+        for m in sess.messages
+    ]
+
+
 def export_json(sess: ChatSessionSchema) -> str:
     return json.dumps(
         {
@@ -161,14 +203,7 @@ def export_json(sess: ChatSessionSchema) -> str:
             "created_at": sess.created_at,
             "updated_at": sess.updated_at,
             "summary": sess.summary,
-            "messages": [
-                {
-                    "role": _export_role(m.role),
-                    "content": m.parts[0] if m.parts else "",
-                    "images": m.images,
-                }
-                for m in sess.messages
-            ],
+            "messages": public_messages(sess),
         },
         ensure_ascii=False,
         indent=2,

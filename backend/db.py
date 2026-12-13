@@ -42,6 +42,7 @@ def _migrate_columns() -> None:
         ("sessions", "pinned", "INTEGER DEFAULT 0"),
         ("sessions", "folder_id", "TEXT"),
         ("sessions", "prompt_id", "TEXT"),
+        ("sessions", "share_token", "TEXT"),
         ("documents", "folder_id", "TEXT"),
         ("messages", "images", "TEXT DEFAULT '[]'"),
         ("messages", "tool_calls", "TEXT DEFAULT '[]'"),

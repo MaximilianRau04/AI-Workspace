@@ -20,6 +20,8 @@ class ChatSession(Base):
     prompt_id: Mapped[str | None] = mapped_column(
         ForeignKey("prompts.id", ondelete="SET NULL"), nullable=True
     )
+    # Set while the chat is shared: anyone with /s/<token> can read it.
+    share_token: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     created_at: Mapped[str] = mapped_column(String, nullable=False)
     updated_at: Mapped[str] = mapped_column(String, nullable=False)
 

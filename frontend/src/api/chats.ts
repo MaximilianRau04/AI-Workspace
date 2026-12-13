@@ -1,4 +1,4 @@
-import type { Session, ChatDetail } from "../types";
+import type { Session, ChatDetail, SharedChat } from "../types";
 
 export async function getChats(): Promise<{ chats: Session[] }> {
   const res = await fetch("/chats");
@@ -43,6 +43,25 @@ export function downloadChatExport(id: string, format: "md" | "json"): void {
   a.href = `/chats/${id}/export?format=${format}`;
   a.download = "";
   a.click();
+}
+
+/** Shares a chat (or keeps its existing link) and returns the public URL. */
+export async function shareChat(id: string): Promise<string> {
+  const res = await fetch(`/chats/${id}/share`, { method: "POST" });
+  if (!res.ok) throw new Error(`Sharing failed (${res.status})`);
+  const { token } = (await res.json()) as { token: string };
+  return `${window.location.origin}/s/${token}`;
+}
+
+export async function unshareChat(id: string): Promise<void> {
+  const res = await fetch(`/chats/${id}/share`, { method: "DELETE" });
+  if (!res.ok) throw new Error(`Unsharing failed (${res.status})`);
+}
+
+export async function getSharedChat(token: string): Promise<SharedChat> {
+  const res = await fetch(`/shared/${encodeURIComponent(token)}`);
+  if (!res.ok) throw new Error(`Shared chat not found (${res.status})`);
+  return res.json() as Promise<SharedChat>;
 }
 
 export async function moveChatToFolder(

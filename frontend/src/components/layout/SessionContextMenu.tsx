@@ -5,12 +5,15 @@ import {
   moveChatToFolder,
   pinChat,
   renameChat,
+  shareChat,
+  unshareChat,
 } from "../../api/chats";
 import type { Folder, Session } from "../../types";
 
 export interface SessionContextMenuProps {
   sessionId: string;
   pinned: boolean;
+  shared: boolean;
   folderId: string | null;
   folders: Folder[];
   titleRef: React.MutableRefObject<string>;
@@ -18,6 +21,7 @@ export interface SessionContextMenuProps {
   onDeleted: () => void;
   onRenamed: (newTitle: string) => void;
   onPinToggled: (pinned: boolean) => void;
+  onSharedChanged: (shared: boolean) => void;
   onMoved: (folderId: string | null) => void;
   anchorEl: HTMLElement | null;
 }
@@ -25,6 +29,7 @@ export interface SessionContextMenuProps {
 export default function SessionContextMenu({
   sessionId,
   pinned,
+  shared,
   folderId,
   folders,
   titleRef,
@@ -32,6 +37,7 @@ export default function SessionContextMenu({
   onDeleted,
   onRenamed,
   onPinToggled,
+  onSharedChanged,
   onMoved,
   anchorEl,
 }: SessionContextMenuProps) {
@@ -40,6 +46,7 @@ export default function SessionContextMenu({
   const [renaming, setRenaming] = useState(false);
   const [pickingFolder, setPickingFolder] = useState(false);
   const [renameVal, setRenameVal] = useState("");
+  const [shareStatus, setShareStatus] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -73,6 +80,25 @@ export default function SessionContextMenu({
     if (!confirm("Do you want to delete this chat?")) return;
     await deleteChat(sessionId);
     onDeleted();
+  }
+
+  async function handleShare(): Promise<void> {
+    try {
+      const url = await shareChat(sessionId);
+      onSharedChanged(true);
+      await navigator.clipboard.writeText(url);
+      setShareStatus("Link copied");
+    } catch {
+      setShareStatus("Could not copy link");
+    }
+    setTimeout(onClose, 1200);
+  }
+
+  async function handleUnshare(): Promise<void> {
+    if (!confirm("Stop sharing? The link will stop working.")) return;
+    await unshareChat(sessionId);
+    onSharedChanged(false);
+    onClose();
   }
 
   function startRename(): void {
@@ -299,6 +325,52 @@ export default function SessionContextMenu({
       label: "Rename",
       action: startRename,
     },
+    {
+      icon: (
+        <svg
+          viewBox="0 0 24 24"
+          width="13"
+          height="13"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+        </svg>
+      ),
+      label: shareStatus ?? (shared ? "Copy share link" : "Share"),
+      action: () => {
+        void handleShare();
+      },
+    },
+    ...(shared
+      ? [
+          {
+            icon: (
+              <svg
+                viewBox="0 0 24 24"
+                width="13"
+                height="13"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+              </svg>
+            ),
+            label: "Stop sharing",
+            action: () => {
+              void handleUnshare();
+            },
+          },
+        ]
+      : []),
     {
       icon: (
         <svg

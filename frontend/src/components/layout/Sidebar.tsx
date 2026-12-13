@@ -95,6 +95,12 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
     );
   }
 
+  function handleSharedChanged(id: string, shared: boolean): void {
+    setSessions((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, shared } : s)),
+    );
+  }
+
   function handleMoved(chatId: string, folderId: string | null): void {
     setSessions((prev) =>
       prev.map((s) => (s.id === chatId ? { ...s, folder_id: folderId } : s)),
@@ -208,6 +214,7 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
                 }}
                 onRenamed={handleRenamed}
                 onPinToggled={handlePinToggled}
+                onSharedChanged={handleSharedChanged}
                 onMoved={handleMoved}
               />
             );
