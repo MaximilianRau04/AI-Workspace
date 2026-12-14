@@ -3,7 +3,7 @@ import { buildArtifactHtml, isArtifactLanguage } from "./artifact";
 
 describe("isArtifactLanguage", () => {
   it("accepts previewable languages case-insensitively", () => {
-    for (const lang of ["html", "SVG", "jsx", "tsx", "React"]) {
+    for (const lang of ["html", "SVG", "jsx", "tsx", "React", "Mermaid"]) {
       expect(isArtifactLanguage(lang)).toBe(true);
     }
   });
@@ -36,5 +36,12 @@ describe("buildArtifactHtml", () => {
     const out = buildArtifactHtml("function App() { return <div/>; }", "jsx");
     expect(out).toContain("react.production.min.js");
     expect(out).toContain("babel.min.js");
+  });
+
+  it("renders Mermaid diagrams in strict mode and escapes script tags", () => {
+    const out = buildArtifactHtml("graph TD; A[</script>]-->B;", "mermaid");
+    expect(out).toContain("mermaid.min.js");
+    expect(out).toContain('securityLevel: "strict"');
+    expect(out).not.toContain("A[</script>]");
   });
 });

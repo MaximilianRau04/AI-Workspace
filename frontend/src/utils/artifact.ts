@@ -14,9 +14,11 @@ const REACT_DOM_CDN =
   "https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js";
 const BABEL_CDN =
   "https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.7/babel.min.js";
+const MERMAID_CDN =
+  "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js";
 
 export function isArtifactLanguage(language: string): boolean {
-  return ["html", "svg", "jsx", "tsx", "react"].includes(
+  return ["html", "svg", "jsx", "tsx", "react", "mermaid"].includes(
     language.toLowerCase(),
   );
 }
@@ -34,6 +36,40 @@ export function buildArtifactHtml(code: string, language: string): string {
       body { display: flex; align-items: center; justify-content: center; min-height: 100vh; }
       svg { max-width: 100%; max-height: 100vh; }
     </style></head><body>${code}</body></html>`;
+  }
+
+  if (lang === "mermaid") {
+    const safeSource = JSON.stringify(code).replace(/</g, "\\u003c");
+    return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>${BASE_STYLE}
+  body { display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 1.5rem; box-sizing: border-box; }
+  #diagram { width: 100%; display: flex; justify-content: center; }
+  #diagram svg { max-width: 100%; height: auto; }
+  #artifact-error { display:none; padding: 1rem; font-family: monospace; white-space: pre-wrap; color: #c0392b; background: #fdf0ef; border-radius: 6px; }
+</style>
+<script src="${MERMAID_CDN}"></script>
+</head>
+<body>
+<div id="diagram"></div>
+<div id="artifact-error"></div>
+<script>
+(async () => {
+  try {
+    mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "default" });
+    const { svg } = await mermaid.render("mermaid-diagram", ${safeSource});
+    document.getElementById("diagram").innerHTML = svg;
+  } catch (err) {
+    const el = document.getElementById("artifact-error");
+    el.textContent = "Mermaid error: " + (err && err.message ? err.message : String(err));
+    el.style.display = "block";
+  }
+})();
+</script>
+</body>
+</html>`;
   }
 
   // jsx / tsx / react

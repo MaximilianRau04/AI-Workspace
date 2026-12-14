@@ -13,6 +13,7 @@ const LANG_LABELS: Record<string, string> = {
   jsx: "React (JSX)",
   tsx: "React (TSX)",
   react: "React",
+  mermaid: "Mermaid Diagram",
 };
 
 function CloseIcon() {

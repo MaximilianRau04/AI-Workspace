@@ -404,3 +404,10 @@ html:not(.dark) aside button:hover {
 html:not(.dark) .bot-bubble {
   color: var(--txt-primary);
 }
+
+/* KaTeX display equations */
+.bot-bubble .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0;
+}

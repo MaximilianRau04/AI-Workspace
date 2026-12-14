@@ -1,4 +1,5 @@
 import DOMPurify from "dompurify";
+import katex from "katex";
 import { isArtifactLanguage } from "./artifact";
 
 function escapeHtml(text: string): string {
@@ -7,15 +8,81 @@ function escapeHtml(text: string): string {
   return div.innerHTML;
 }
 
+const CODE_MASK = /```[\s\S]*?(?:```|$)|`[^`\n]+`/g;
+const DISPLAY_DOLLAR = /(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$/g;
+const DISPLAY_BRACKET = /\\\[([\s\S]+?)\\\]/g;
+const INLINE_PAREN = /\\\(([^\n]+?)\\\)/g;
+const INLINE_DOLLAR = /(?<!\\)\$(?!\s)((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)/g;
+
 /**
- * Render markdown to sanitized HTML using marked (loaded from CDN).
- * Model output can carry raw HTML (e.g. injected through a web page or a
- * document), so scripts, event handlers and javascript: links are stripped.
+ * Extracts LaTeX math outside code blocks/inline code into safe placeholders,
+ * renders each expression with KaTeX (trust: false), and returns a restore fn
+ * to re-insert the rendered math after marked + DOMPurify.
+ */
+function extractMath(text: string): {
+  masked: string;
+  restore: (html: string) => string;
+} {
+  const nonce = Math.random().toString(36).slice(2, 10);
+  const codeSlots: string[] = [];
+  const mathSlots: string[] = [];
+
+  // 1. Protect fenced & inline code so `$` inside code is never parsed as math.
+  let out = text.replace(CODE_MASK, (match) => {
+    const idx = codeSlots.push(match) - 1;
+    return `CODEPH${nonce}X${idx}END`;
+  });
+
+  const replaceMath = (pattern: RegExp, displayMode: boolean) => {
+    out = out.replace(pattern, (_match, expr: string) => {
+      const rendered = katex.renderToString(expr.trim(), {
+        displayMode,
+        throwOnError: false,
+        trust: false,
+        strict: false,
+      });
+      const idx = mathSlots.push(rendered) - 1;
+      return `MATHPH${nonce}X${idx}END`;
+    });
+  };
+
+  // 2. Render display math first, then inline math.
+  replaceMath(DISPLAY_DOLLAR, true);
+  replaceMath(DISPLAY_BRACKET, true);
+  replaceMath(INLINE_PAREN, false);
+  replaceMath(INLINE_DOLLAR, false);
+
+  // 3. Put code blocks back so marked renders them normally.
+  if (codeSlots.length) {
+    out = out.replace(
+      new RegExp(`CODEPH${nonce}X(\\d+)END`, "g"),
+      (_m, i) => codeSlots[Number(i)],
+    );
+  }
+
+  return {
+    masked: out,
+    restore: (html: string) =>
+      mathSlots.length
+        ? html.replace(
+            new RegExp(`MATHPH${nonce}X(\\d+)END`, "g"),
+            (_m, i) => mathSlots[Number(i)],
+          )
+        : html,
+  };
+}
+
+/**
+ * Render markdown (including LaTeX math via KaTeX) to sanitized HTML using
+ * marked (loaded from CDN). Model output can carry raw HTML (e.g. injected
+ * through a web page or a document), so scripts, event handlers and
+ * javascript: links are stripped.
  */
 export function renderMarkdown(text: string): string {
   if (typeof marked === "undefined") return escapeHtml(text);
   try {
-    return DOMPurify.sanitize(marked.parse(text));
+    const { masked, restore } = extractMath(text);
+    return restore(DOMPurify.sanitize(marked.parse(masked)));
   } catch {
     return escapeHtml(text);
   }
