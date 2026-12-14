@@ -5,6 +5,7 @@ import { logout } from "../../api/auth";
 import type { Session } from "../../types";
 import ChatSearchModal from "./ChatSearchModal";
 import SessionItem from "./SessionItem";
+import ShortcutsModal from "./ShortcutsModal";
 import { SearchIcon } from "./SidebarIcons";
 
 interface SidebarProps {
@@ -28,6 +29,7 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
   const location = useLocation();
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const onNewChatRef = useRef(onNewChat);
@@ -63,6 +65,9 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
       } else if (e.shiftKey && e.key.toLowerCase() === "o") {
         e.preventDefault();
         onNewChatRef.current();
+      } else if (e.key === "/") {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
       }
     }
     document.addEventListener("keydown", handler);
@@ -285,6 +290,32 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
                 type="button"
                 onClick={() => {
                   setAccountMenuOpen(false);
+                  setShortcutsOpen(true);
+                }}
+                className="w-full flex items-center gap-[0.6rem] px-3 py-[0.5rem] text-[0.85rem] text-txt-primary bg-transparent border-none cursor-pointer hover:bg-bg-muted transition-colors text-left"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  width="16"
+                  height="16"
+                >
+                  <rect x="2" y="4" width="20" height="16" rx="2" />
+                  <path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10" />
+                </svg>
+                <span className="flex-1">Shortcuts</span>
+                <kbd className="text-[0.6rem] text-txt-dim bg-bg-base border border-border rounded px-[0.35rem] py-[0.1rem] font-mono leading-none">
+                  {isMac ? "⌘/" : "Ctrl+/"}
+                </kbd>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAccountMenuOpen(false);
                   void handleLogout();
                 }}
                 className="w-full flex items-center gap-[0.6rem] px-3 py-[0.5rem] text-[0.85rem] text-txt-primary bg-transparent border-none cursor-pointer hover:bg-[#2a1010] hover:text-[#e74c3c] transition-colors text-left"
@@ -352,6 +383,9 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
           }}
           onClose={() => setSearchOpen(false)}
         />
+      )}
+      {shortcutsOpen && (
+        <ShortcutsModal onClose={() => setShortcutsOpen(false)} />
       )}
     </>
   );
