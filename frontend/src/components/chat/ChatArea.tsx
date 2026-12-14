@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import MessagePair from "./MessagePair";
 import type { ChatPair, StreamError } from "../../types";
 
@@ -42,6 +42,7 @@ interface ChatAreaProps {
   errorMessages: StreamError[];
   onSpeak: (id: number, text: string) => void;
   speakingId: number | null;
+  onFork?: (pairIndex: number) => void;
   onPreviewArtifact: (code: string, language: string) => void;
 }
 
@@ -53,73 +54,131 @@ export default function ChatArea({
   errorMessages,
   onSpeak,
   speakingId,
+  onFork,
   onPreviewArtifact,
 }: ChatAreaProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+  const prevPairCountRef = useRef(0);
+  const [showScrollDown, setShowScrollDown] = useState(false);
+
+  function handleScroll() {
+    const el = containerRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distFromBottom < 80;
+    stickToBottomRef.current = nearBottom;
+    setShowScrollDown(!nearBottom);
+  }
+
+  function scrollToBottom(smooth = true) {
+    stickToBottomRef.current = true;
+    setShowScrollDown(false);
+    bottomRef.current?.scrollIntoView({ behavior: smooth ? "smooth" : "auto" });
+  }
 
   useEffect(() => {
-    if (bottomRef.current) {
-      bottomRef.current.scrollIntoView({ behavior: "smooth" });
+    const addedPair = pairs.length > prevPairCountRef.current;
+    prevPairCountRef.current = pairs.length;
+
+    if (addedPair) {
+      stickToBottomRef.current = true;
+      setShowScrollDown(false);
     }
-  }, [pairs]);
+
+    if (stickToBottomRef.current && containerRef.current) {
+      if (addedPair) {
+        bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+      } else {
+        containerRef.current.scrollTop = containerRef.current.scrollHeight;
+      }
+    }
+  }, [pairs, errorMessages]);
 
   return (
-    <div
-      ref={containerRef}
-      className="flex-1 w-full overflow-y-auto px-6 pt-6 pb-3 flex flex-col items-center gap-4 scroll-smooth"
-    >
-      {loading ? (
-        <ChatSkeleton />
-      ) : (
-        <>
-          {pairs.map((pair) => (
-            <MessagePair
-              key={pair.pairIndex}
-              pairIndex={pair.pairIndex}
-              userText={pair.userText}
-              attachedFile={pair.attachedFile}
-              images={pair.images}
-              botText={pair.botText}
-              isStreaming={pair.isStreaming}
-              interrupted={pair.interrupted}
-              thinkingText={pair.thinkingText}
-              thinkingStreaming={pair.thinkingStreaming}
-              thinkingElapsed={pair.thinkingElapsed}
-              searchQuery={pair.searchQuery}
-              codeResults={pair.codeResults}
-              onRetry={onRetry}
-              onEdit={onEdit}
-              onSpeak={onSpeak}
-              speaking={speakingId === pair.pairIndex}
-              onPreviewArtifact={onPreviewArtifact}
-            />
-          ))}
-          {errorMessages?.map((err, i) => (
-            <div
-              key={i}
-              className="self-center flex items-start gap-3 bg-[#2a1010] border border-[#5a1f1f] text-[#e88] text-[0.875rem] rounded-[0.8rem] px-4 py-3 max-w-[480px]"
-            >
-              <span className="text-[1.1rem] leading-none mt-[1px] flex-shrink-0">
-                {err.type === "rate_limit"
-                  ? "⏳"
-                  : err.type === "auth"
-                    ? "🔑"
-                    : "⚠️"}
-              </span>
-              <div className="min-w-0">
-                <strong className="text-[#f66] block">{err.title}</strong>
-                <span className="text-[#c77]">{err.detail}</span>
-                {err.retry_after && (
-                  <small className="text-[#a55] mt-1 block">
-                    Try again in {err.retry_after}s
-                  </small>
-                )}
+    <div className="relative flex-1 w-full overflow-hidden flex flex-col">
+      <div
+        ref={containerRef}
+        onScroll={handleScroll}
+        className="flex-1 w-full overflow-y-auto px-6 pt-6 pb-3 flex flex-col items-center gap-4"
+      >
+        {loading ? (
+          <ChatSkeleton />
+        ) : (
+          <>
+            {pairs.map((pair) => (
+              <MessagePair
+                key={pair.pairIndex}
+                pairIndex={pair.pairIndex}
+                userText={pair.userText}
+                attachedFile={pair.attachedFile}
+                images={pair.images}
+                botText={pair.botText}
+                isStreaming={pair.isStreaming}
+                interrupted={pair.interrupted}
+                thinkingText={pair.thinkingText}
+                thinkingStreaming={pair.thinkingStreaming}
+                thinkingElapsed={pair.thinkingElapsed}
+                searchQuery={pair.searchQuery}
+                codeResults={pair.codeResults}
+                onRetry={onRetry}
+                onEdit={onEdit}
+                onSpeak={onSpeak}
+                speaking={speakingId === pair.pairIndex}
+                onFork={onFork}
+                onPreviewArtifact={onPreviewArtifact}
+              />
+            ))}
+            {errorMessages?.map((err, i) => (
+              <div
+                key={i}
+                className="self-center flex items-start gap-3 bg-[#2a1010] border border-[#5a1f1f] text-[#e88] text-[0.875rem] rounded-[0.8rem] px-4 py-3 max-w-[480px]"
+              >
+                <span className="text-[1.1rem] leading-none mt-[1px] flex-shrink-0">
+                  {err.type === "rate_limit"
+                    ? "⏳"
+                    : err.type === "auth"
+                      ? "🔑"
+                      : "⚠️"}
+                </span>
+                <div className="min-w-0">
+                  <strong className="text-[#f66] block">{err.title}</strong>
+                  <span className="text-[#c77]">{err.detail}</span>
+                  {err.retry_after && (
+                    <small className="text-[#a55] mt-1 block">
+                      Try again in {err.retry_after}s
+                    </small>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
-          <div ref={bottomRef} />
-        </>
+            ))}
+            <div ref={bottomRef} />
+          </>
+        )}
+      </div>
+
+      {showScrollDown && !loading && pairs.length > 0 && (
+        <button
+          type="button"
+          onClick={() => scrollToBottom(true)}
+          title="Scroll to bottom"
+          aria-label="Scroll to bottom"
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 w-8 h-8 rounded-full bg-bg-surface border border-border shadow-md text-txt-muted hover:text-txt-primary hover:bg-bg-hover flex items-center justify-center cursor-pointer transition-all z-10"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            width="15"
+            height="15"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M12 5v14M5 12l7 7 7-7" />
+          </svg>
+        </button>
       )}
     </div>
   );

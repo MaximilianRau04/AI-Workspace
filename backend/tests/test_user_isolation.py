@@ -44,6 +44,8 @@ def test_chats_are_isolated(two_users):
     assert bob.get(f"/chats/{chat_id}/export").status_code == 404
     assert bob.post(f"/chats/{chat_id}/share").status_code == 404
     assert bob.delete(f"/chats/{chat_id}/share").status_code == 404
+    assert bob.post(f"/chats/{chat_id}/fork").status_code == 404
+    assert bob.get("/chats/search", params={"q": "Alice"}).json()["results"] == []
     assert bob.patch(f"/chats/{chat_id}/pin", json={"pinned": True}).status_code == 404
     assert bob.patch(f"/chats/{chat_id}/folder", json={"folder_id": None}).status_code == 404
 

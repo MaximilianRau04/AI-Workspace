@@ -68,6 +68,10 @@ class NewChatBody(BaseModel):
     temporary: bool = False
 
 
+class ForkBody(BaseModel):
+    pair_index: Optional[int] = None
+
+
 # ---------------------------------------------------------------------------
 # Session management
 # ---------------------------------------------------------------------------
@@ -94,6 +98,15 @@ async def create_chat(
     new_sess = chat_service.create_session(user_id, temporary=bool(body and body.temporary))
     state.set_state(user_id, {"current_session": new_sess})
     return {"id": new_sess.id}
+
+
+@router.get("/chats/search")
+async def search_chats(
+    q: str = "",
+    current_user: dict = Depends(login_required),
+):
+    results = chat_service.search_sessions(current_user["user_id"], q)
+    return {"results": results}
 
 
 @router.get("/chats/{chat_id}")
@@ -214,6 +227,35 @@ async def unshare_chat(chat_id: str, current_user: dict = Depends(login_required
     return {"ok": True}
 
 
+@router.post("/chats/{chat_id}/fork")
+async def fork_chat(
+    chat_id: str,
+    body: ForkBody | None = None,
+    current_user: dict = Depends(login_required),
+):
+    user_id = current_user["user_id"]
+    sess = chat_service.get_session_by_id(chat_id, user_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    pair_index = body.pair_index if body else None
+    if pair_index is not None and pair_index < 0:
+        raise HTTPException(status_code=400, detail="Invalid pair_index")
+
+    with get_session() as db:
+        row = (
+            db.query(ChatSession.folder_id)
+            .filter(ChatSession.id == chat_id, ChatSession.user_id == user_id)
+            .first()
+        )
+        folder_id = row[0] if row else None
+
+    forked = chat_service.fork_session(
+        sess, user_id, up_to_pair=pair_index, include_private=True, folder_id=folder_id
+    )
+    state.set_state(user_id, {"current_session": forked})
+    return {"id": forked.id, "title": forked.title}
+
+
 @router.get("/shared/{token}")
 async def get_shared_chat(token: str):
     """Public, no login: the read-only view behind a share link."""
@@ -226,6 +268,20 @@ async def get_shared_chat(token: str):
         "summary": sess.summary,
         "messages": chat_service.public_messages(sess),
     }
+
+
+@router.post("/shared/{token}/fork")
+async def fork_shared_chat(token: str, current_user: dict = Depends(login_required)):
+    """Copy a publicly shared chat into the signed-in user's workspace."""
+    sess = chat_service.get_shared_session(token)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Shared chat not found")
+    user_id = current_user["user_id"]
+    forked = chat_service.fork_session(
+        sess, user_id, include_private=False, title_suffix=""
+    )
+    state.set_state(user_id, {"current_session": forked})
+    return {"id": forked.id, "title": forked.title}
 
 
 @router.delete("/chats/{chat_id}")

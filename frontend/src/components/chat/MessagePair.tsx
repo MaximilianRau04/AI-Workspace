@@ -153,6 +153,27 @@ function SpeakerIcon() {
   );
 }
 
+function ForkIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      width="15"
+      height="15"
+    >
+      <circle cx="6" cy="6" r="3" />
+      <circle cx="18" cy="6" r="3" />
+      <circle cx="6" cy="18" r="3" />
+      <path d="M6 9v6" />
+      <path d="M18 9a9 9 0 0 1-9 9" />
+    </svg>
+  );
+}
+
 async function copyToClipboard(
   getText: () => string,
   btn: HTMLButtonElement,
@@ -437,6 +458,7 @@ interface MessagePairProps {
   ) => void;
   onSpeak: (id: number, text: string) => void;
   speaking: boolean;
+  onFork?: (pairIndex: number) => void;
   onPreviewArtifact: (code: string, language: string) => void;
 }
 
@@ -457,6 +479,7 @@ export default function MessagePair({
   onEdit,
   onSpeak,
   speaking,
+  onFork,
   onPreviewArtifact,
 }: MessagePairProps) {
   const [editing, setEditing] = useState(false);
@@ -570,6 +593,13 @@ export default function MessagePair({
                 title="Regenerate"
                 onClick={handleRetry}
               />
+              {onFork && (
+                <ActionBtn
+                  icon={<ForkIcon />}
+                  title="Branch into new chat"
+                  onClick={() => onFork(pairIndex)}
+                />
+              )}
             </div>
           )}
         </div>

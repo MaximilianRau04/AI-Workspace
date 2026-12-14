@@ -1,8 +1,24 @@
-import type { Session, ChatDetail, SharedChat } from "../types";
+import type {
+  Session,
+  ChatDetail,
+  SharedChat,
+  ChatSearchResult,
+} from "../types";
 
 export async function getChats(): Promise<{ chats: Session[] }> {
   const res = await fetch("/chats");
   return res.json() as Promise<{ chats: Session[] }>;
+}
+
+export async function searchChats(
+  query: string,
+  signal?: AbortSignal,
+): Promise<{ results: ChatSearchResult[] }> {
+  const res = await fetch(`/chats/search?q=${encodeURIComponent(query)}`, {
+    signal,
+  });
+  if (!res.ok) throw new Error(`Search failed (${res.status})`);
+  return res.json() as Promise<{ results: ChatSearchResult[] }>;
 }
 
 export async function createChat(temporary = false): Promise<{ id: string }> {
@@ -65,6 +81,31 @@ export async function getSharedChat(token: string): Promise<SharedChat> {
   const res = await fetch(`/shared/${encodeURIComponent(token)}`);
   if (!res.ok) throw new Error(`Shared chat not found (${res.status})`);
   return res.json() as Promise<SharedChat>;
+}
+
+export async function forkChat(
+  id: string,
+  pairIndex?: number,
+): Promise<{ id: string; title: string }> {
+  const res = await fetch(`/chats/${id}/fork`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(
+      pairIndex !== undefined ? { pair_index: pairIndex } : {},
+    ),
+  });
+  if (!res.ok) throw new Error(`Could not branch chat (${res.status})`);
+  return res.json() as Promise<{ id: string; title: string }>;
+}
+
+export async function forkSharedChat(
+  token: string,
+): Promise<{ id: string; title: string }> {
+  const res = await fetch(`/shared/${encodeURIComponent(token)}/fork`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error(`Could not continue chat (${res.status})`);
+  return res.json() as Promise<{ id: string; title: string }>;
 }
 
 export async function moveChatToFolder(

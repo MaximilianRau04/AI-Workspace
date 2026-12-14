@@ -3,7 +3,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import { useApp } from "../context/AppContext";
 import { useStream } from "../hooks/useStream";
 import { useVoice } from "../hooks/useVoice";
-import { getChat, createChat } from "../api/chats";
+import { getChat, createChat, forkChat } from "../api/chats";
 import { uploadDoc, deleteDoc } from "../api/docs";
 import { getMcpServers } from "../api/mcp";
 import { getPrompts } from "../api/prompts";
@@ -439,6 +439,26 @@ export default function ChatPage() {
     [handleSend],
   );
 
+  const handleFork = useCallback(
+    async (pairIndex: number) => {
+      if (!currentSessionId || isTemporary) return;
+      try {
+        const forked = await forkChat(currentSessionId, pairIndex);
+        await refreshSessions();
+        navigate(`/c/${forked.id}`);
+      } catch (e) {
+        setErrorMessages([
+          {
+            type: "error",
+            title: "Could not branch chat",
+            detail: e instanceof Error ? e.message : "Unknown error",
+          },
+        ]);
+      }
+    },
+    [currentSessionId, isTemporary, refreshSessions, navigate],
+  );
+
   // ── Stop streaming ────────────────────────────────────────────────────────────
   function handleStop(): void {
     abort();
@@ -520,7 +540,7 @@ export default function ChatPage() {
     setPendingFile(null);
   }
 
-  async function handleAttachFiles(files: FileList): Promise<void> {
+  async function handleAttachFiles(files: FileList | File[]): Promise<void> {
     const all = Array.from(files);
     const images = all
       .filter((f) => ALLOWED_IMAGE_TYPES.includes(f.type))
@@ -628,6 +648,13 @@ export default function ChatPage() {
               errorMessages={errorMessages}
               onSpeak={speak}
               speakingId={speakingId}
+              onFork={
+                !isTemporary && currentSessionId
+                  ? (idx) => {
+                      void handleFork(idx);
+                    }
+                  : undefined
+              }
               onPreviewArtifact={(code, language) =>
                 setActiveArtifact({ code, language })
               }

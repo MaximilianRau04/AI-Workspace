@@ -17,7 +17,7 @@ interface InputAreaProps {
   pendingFile: string | null;
   onRemoveFile: () => void;
   pendingImages: PendingImage[];
-  onAttachFiles: (files: FileList) => void;
+  onAttachFiles: (files: FileList | File[]) => void;
   onRemoveImage: (index: number) => void;
   isRecording: boolean;
   onToggleRecording: (fill?: (text: string) => void) => void;
@@ -177,8 +177,83 @@ export default function InputArea({
   onSelectPrompt,
 }: InputAreaProps) {
   const [text, setText] = useState("");
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [slashIndex, setSlashIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const slashMatch = !slashDismissed && /^\/([^\s]*)$/.exec(text);
+  const slashQuery = slashMatch ? slashMatch[1].toLowerCase() : null;
+
+  interface SlashItem {
+    id: string;
+    command: string;
+    description: string;
+    badge?: string;
+    run: () => void;
+  }
+
+  const slashItems: SlashItem[] =
+    slashQuery === null
+      ? []
+      : [
+          {
+            id: "tool:search",
+            command: "/search",
+            description: "Toggle web search",
+            badge: webSearch ? "On" : "Off",
+            run: onToggleWebSearch,
+          },
+          {
+            id: "tool:code",
+            command: "/code",
+            description: "Toggle code interpreter",
+            badge: codeInterpreter ? "On" : "Off",
+            run: onToggleCodeInterpreter,
+          },
+          {
+            id: "tool:read",
+            command: "/read",
+            description: "Toggle read replies aloud",
+            badge: autoRead ? "On" : "Off",
+            run: onToggleAutoRead,
+          },
+          ...(selectedPromptId
+            ? [
+                {
+                  id: "prompt:default",
+                  command: "/default",
+                  description: "Reset to default system prompt",
+                  run: () => onSelectPrompt(null),
+                },
+              ]
+            : []),
+          ...prompts.map((p) => ({
+            id: `prompt:${p.id}`,
+            command: `/${p.name.toLowerCase().replace(/\s+/g, "-")}`,
+            description: p.name,
+            badge: selectedPromptId === p.id ? "Active" : "Prompt",
+            run: () => onSelectPrompt(p.id),
+          })),
+        ].filter(
+          (item) =>
+            item.command.slice(1).includes(slashQuery) ||
+            item.description.toLowerCase().includes(slashQuery),
+        );
+
+  const showSlashMenu = slashQuery !== null && slashItems.length > 0;
+  const activeSlashIdx = showSlashMenu ? slashIndex % slashItems.length : 0;
+
+  function runSlashItem(item: SlashItem) {
+    item.run();
+    setText("");
+    setSlashDismissed(false);
+    setSlashIndex(0);
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "40px";
+      textareaRef.current.focus();
+    }
+  }
 
   function autoResize() {
     const ta = textareaRef.current;
@@ -199,6 +274,28 @@ export default function InputArea({
   }, [restoredDraft]);
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (showSlashMenu) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSlashIndex((i) => (i + 1) % slashItems.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSlashIndex((i) => (i - 1 + slashItems.length) % slashItems.length);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setSlashDismissed(true);
+        return;
+      }
+      if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+        e.preventDefault();
+        runSlashItem(slashItems[activeSlashIdx]);
+        return;
+      }
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSend();
@@ -218,6 +315,17 @@ export default function InputArea({
     e.target.value = "";
   }
 
+  function handlePaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const imageFiles = items
+      .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+      .map((item) => item.getAsFile())
+      .filter((f): f is File => f !== null);
+    if (imageFiles.length === 0) return;
+    if (!e.clipboardData.getData("text/plain")) e.preventDefault();
+    onAttachFiles(imageFiles);
+  }
+
   // Token ring
   const TOKEN_LIMIT = 1_000_000;
   const prompt = tokenUsage?.prompt ?? 0;
@@ -229,8 +337,28 @@ export default function InputArea({
     n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n);
   const tokenTitle = `Context: ${prompt.toLocaleString("en")} tokens\nReply: ${reply.toLocaleString("en")} tokens\nLimit: 1,000,000 tokens`;
 
+  const selectedPrompt = prompts.find((p) => p.id === selectedPromptId) ?? null;
+
   return (
     <div className="w-[calc(100%-3rem)] max-w-[760px] mx-auto mb-5 flex-shrink-0">
+      {/* Active prompt badge */}
+      {selectedPrompt && (
+        <div className="flex items-center gap-2 pb-[0.4rem]">
+          <span className="inline-flex items-center gap-[0.4rem] bg-accent/10 border border-accent/30 text-accent rounded-full px-3 py-[0.2rem] text-[0.76rem] font-medium">
+            <span>Prompt: {selectedPrompt.name}</span>
+            <button
+              type="button"
+              onClick={() => onSelectPrompt(null)}
+              title="Reset to default prompt"
+              aria-label="Reset prompt"
+              className="bg-transparent border-none text-accent/80 hover:text-accent cursor-pointer p-0 leading-none flex items-center"
+            >
+              ×
+            </button>
+          </span>
+        </div>
+      )}
+
       {/* Image thumbnails */}
       {pendingImages.length > 0 && (
         <div className="flex items-center gap-2 pb-[0.4rem] flex-wrap">
@@ -301,16 +429,59 @@ export default function InputArea({
       )}
 
       {/* Input pill */}
-      <div className="flex flex-col bg-bg-surface border border-border rounded-[1.1rem] transition-all input-glow shadow-sm">
+      <div className="relative flex flex-col bg-bg-surface border border-border rounded-[1.1rem] transition-all input-glow shadow-sm">
+        {/* Slash command popup */}
+        {showSlashMenu && (
+          <div
+            role="menu"
+            className="absolute bottom-full left-0 right-0 mb-2 bg-bg-surface border border-border rounded-[0.8rem] shadow-lg p-1 z-30 max-h-[240px] overflow-y-auto"
+          >
+            {slashItems.map((item, idx) => (
+              <button
+                key={item.id}
+                type="button"
+                role="menuitem"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  runSlashItem(item);
+                }}
+                onMouseEnter={() => setSlashIndex(idx)}
+                className={`w-full flex items-center gap-3 px-3 py-[0.45rem] rounded-[0.5rem] border-none cursor-pointer text-left transition-colors ${
+                  idx === activeSlashIdx
+                    ? "bg-bg-hover text-txt-heading"
+                    : "bg-transparent text-txt-primary hover:bg-bg-hover"
+                }`}
+              >
+                <span className="font-mono text-[0.82rem] text-accent flex-shrink-0">
+                  {item.command}
+                </span>
+                <span className="text-[0.82rem] text-txt-muted truncate flex-1">
+                  {item.description}
+                </span>
+                {item.badge && (
+                  <span className="text-[0.68rem] text-txt-dim bg-bg-base border border-border rounded px-[0.4rem] py-[0.1rem] flex-shrink-0">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Textarea */}
         <textarea
           id="chat-input"
           aria-label="Message"
           ref={textareaRef}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            setSlashDismissed(false);
+            setSlashIndex(0);
+          }}
           onKeyDown={handleKeyDown}
-          placeholder="Ask me anything…"
+          onPaste={handlePaste}
+          placeholder="Ask me anything… (type / for commands)"
           rows={1}
           className="w-full bg-transparent border-none text-txt-primary outline-none resize-none px-4 pt-[0.8rem] pb-[0.4rem] text-[0.95rem] leading-[1.55] overflow-y-hidden placeholder:text-txt-dim font-[inherit]"
           style={{ height: "40px", maxHeight: "160px", minHeight: "40px" }}

@@ -3,6 +3,7 @@ import secrets
 import uuid
 from datetime import datetime
 
+from sqlalchemy import exists, or_
 from sqlalchemy.orm import joinedload
 
 from db import get_session
@@ -64,6 +65,72 @@ def list_sessions(user_id: str) -> list[SessionListItem]:
         ]
 
 
+def _make_snippet(content: str, query: str, radius: int = 55) -> str:
+    flat = " ".join(content.split())
+    idx = flat.lower().find(query.lower())
+    if idx == -1:
+        return ""
+    start = max(0, idx - radius)
+    end = min(len(flat), idx + len(query) + radius)
+    prefix = "…" if start > 0 else ""
+    suffix = "…" if end < len(flat) else ""
+    return f"{prefix}{flat[start:end]}{suffix}"
+
+
+def search_sessions(user_id: str, query: str, limit: int = 30) -> list[dict]:
+    q = query.strip()
+    if not q:
+        return []
+    escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = f"%{escaped}%"
+
+    with get_session() as db:
+        msg_match = exists().where(
+            Message.session_id == ChatSession.id,
+            Message.content.ilike(pattern, escape="\\"),
+        )
+        rows = (
+            db.query(ChatSession)
+            .filter(
+                ChatSession.user_id == user_id,
+                or_(ChatSession.title.ilike(pattern, escape="\\"), msg_match),
+            )
+            .order_by(ChatSession.pinned.desc(), ChatSession.updated_at.desc())
+            .limit(limit)
+            .all()
+        )
+        if not rows:
+            return []
+
+        session_ids = [r.id for r in rows]
+        matching_msgs = (
+            db.query(Message.session_id, Message.content)
+            .filter(
+                Message.session_id.in_(session_ids),
+                Message.content.ilike(pattern, escape="\\"),
+            )
+            .order_by(Message.position.asc())
+            .all()
+        )
+        snippets: dict[str, str] = {}
+        for sid, content in matching_msgs:
+            if sid not in snippets:
+                snippets[sid] = _make_snippet(content, q)
+
+        return [
+            {
+                "id": r.id,
+                "title": r.title or "",
+                "updated_at": r.updated_at,
+                "pinned": r.pinned,
+                "folder_id": r.folder_id,
+                "shared": bool(r.share_token),
+                "snippet": snippets.get(r.id, ""),
+            }
+            for r in rows
+        ]
+
+
 def get_session_by_id(session_id: str, user_id: str) -> ChatSessionSchema | None:
     with get_session() as db:
         sess = (
@@ -117,6 +184,63 @@ def create_session(user_id: str, temporary: bool = False) -> ChatSessionSchema:
     )
     # Not saved to DB here — save_session() is called on first message send
     return sess
+
+
+def fork_session(
+    source: ChatSessionSchema,
+    user_id: str,
+    *,
+    up_to_pair: int | None = None,
+    include_private: bool = True,
+    title_suffix: str = " (branch)",
+    folder_id: str | None = None,
+) -> ChatSessionSchema:
+    """Create a saved copy of `source` (optionally truncated after `up_to_pair`).
+
+    When `include_private` is False (e.g. forking another user's shared link),
+    tool calls, prompt_id and folder_id are omitted.
+    """
+    msgs = source.messages
+    if up_to_pair is not None:
+        msgs = msgs[: (up_to_pair + 1) * 2]
+
+    now = _now_iso()
+    base_title = (source.title or "Chat").strip()
+    title = (
+        base_title
+        if not title_suffix or base_title.endswith(title_suffix)
+        else f"{base_title}{title_suffix}"
+    )[:80]
+
+    forked = ChatSessionSchema(
+        id=str(uuid.uuid4()),
+        user_id=user_id,
+        title=title,
+        summary=source.summary,
+        prompt_id=source.prompt_id if include_private else None,
+        messages=[
+            MessageSchema(
+                role=m.role,
+                parts=list(m.parts),
+                images=list(m.images),
+                tool_calls=list(m.tool_calls) if include_private else [],
+            )
+            for m in msgs
+        ],
+        created_at=now,
+        updated_at=now,
+    )
+    save_session(forked, user_id)
+    if include_private and folder_id is not None:
+        with get_session() as db:
+            row = (
+                db.query(ChatSession)
+                .filter(ChatSession.id == forked.id, ChatSession.user_id == user_id)
+                .first()
+            )
+            if row:
+                row.folder_id = folder_id
+    return forked
 
 
 def save_session(session: ChatSessionSchema, user_id: str) -> None:

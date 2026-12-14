@@ -25,6 +25,10 @@ export interface Session {
   shared?: boolean;
 }
 
+export interface ChatSearchResult extends Session {
+  snippet: string;
+}
+
 export interface SharedChat {
   title: string;
   updated_at: string;
