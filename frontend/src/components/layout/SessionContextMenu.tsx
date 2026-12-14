@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useLayoutEffect } from "react";
 import {
+  archiveChat,
   deleteChat,
   downloadChatExport,
   moveChatToFolder,
@@ -19,6 +20,7 @@ export interface SessionContextMenuProps {
   titleRef: React.MutableRefObject<string>;
   onClose: () => void;
   onDeleted: () => void;
+  onArchived: () => void;
   onRenamed: (newTitle: string) => void;
   onPinToggled: (pinned: boolean) => void;
   onSharedChanged: (shared: boolean) => void;
@@ -35,6 +37,7 @@ export default function SessionContextMenu({
   titleRef,
   onClose,
   onDeleted,
+  onArchived,
   onRenamed,
   onPinToggled,
   onSharedChanged,
@@ -99,6 +102,12 @@ export default function SessionContextMenu({
     if (!confirm("Do you want to delete this chat?")) return;
     await deleteChat(sessionId);
     onDeleted();
+  }
+
+  async function handleArchive(): Promise<void> {
+    await archiveChat(sessionId, true);
+    onArchived();
+    onClose();
   }
 
   async function handleShare(): Promise<void> {
@@ -354,6 +363,28 @@ export default function SessionContextMenu({
       ),
       label: "Rename",
       action: startRename,
+    },
+    {
+      icon: (
+        <svg
+          viewBox="0 0 24 24"
+          width="13"
+          height="13"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <polyline points="21 8 21 21 3 21 3 8" />
+          <rect x="1" y="3" width="22" height="5" />
+          <line x1="10" y1="12" x2="14" y2="12" />
+        </svg>
+      ),
+      label: "Archive",
+      action: () => {
+        void handleArchive();
+      },
     },
     {
       icon: (

@@ -2,7 +2,9 @@ import { useState, useRef, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useApp } from "../../context/AppContext";
 import { logout } from "../../api/auth";
+import { bulkChats } from "../../api/chats";
 import type { Session } from "../../types";
+import ArchivedChatsModal from "./ArchivedChatsModal";
 import ChatSearchModal from "./ChatSearchModal";
 import SessionItem from "./SessionItem";
 import ShortcutsModal from "./ShortcutsModal";
@@ -30,6 +32,10 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkFolderOpen, setBulkFolderOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const onNewChatRef = useRef(onNewChat);
@@ -93,6 +99,54 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
     }
   }
 
+  async function handleArchived(id: string): Promise<void> {
+    await refreshSessions();
+    if (id === currentSessionId) {
+      setCurrentSessionId(null);
+      navigate("/");
+    }
+  }
+
+  function toggleSelectMode(): void {
+    setSelectMode((v) => !v);
+    setSelectedIds([]);
+    setBulkFolderOpen(false);
+    setOpenMenuId(null);
+  }
+
+  function toggleSelectId(id: string): void {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  }
+
+  async function runBulk(
+    action: "delete" | "archive" | "move",
+    folderId?: string | null,
+  ): Promise<void> {
+    if (!selectedIds.length) return;
+    if (
+      action === "delete" &&
+      !confirm(`Delete ${selectedIds.length} selected chat(s) permanently?`)
+    ) {
+      return;
+    }
+    const ids = [...selectedIds];
+    await bulkChats(ids, action, folderId);
+    await refreshSessions();
+    if (
+      (action === "delete" || action === "archive") &&
+      currentSessionId &&
+      ids.includes(currentSessionId)
+    ) {
+      setCurrentSessionId(null);
+      navigate("/");
+    }
+    setSelectedIds([]);
+    setBulkFolderOpen(false);
+    setSelectMode(false);
+  }
+
   function handleRenamed(_id: string, _newTitle: string): void {}
 
   function handlePinToggled(id: string, pinned: boolean): void {
@@ -126,11 +180,143 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
         }`}
       >
         {/* Sidebar header */}
-        <div className="flex items-center px-4 py-[0.85rem] border-b border-border">
+        <div className="flex items-center justify-between px-4 py-[0.85rem] border-b border-border">
           <span className="text-[0.72rem] font-semibold tracking-[0.07em] uppercase text-txt-dim">
             Chats
           </span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setArchiveOpen(true)}
+              title="Archived chats"
+              aria-label="Archived chats"
+              className="w-6 h-6 rounded-[0.4rem] bg-transparent hover:bg-bg-hover border-none text-txt-dim hover:text-txt-primary flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                width="13"
+                height="13"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <polyline points="21 8 21 21 3 21 3 8" />
+                <rect x="1" y="3" width="22" height="5" />
+                <line x1="10" y1="12" x2="14" y2="12" />
+              </svg>
+            </button>
+            {sessions.length > 0 && (
+              <button
+                type="button"
+                onClick={toggleSelectMode}
+                title={selectMode ? "Done selecting" : "Select chats"}
+                aria-label={selectMode ? "Done selecting" : "Select chats"}
+                className={`w-6 h-6 rounded-[0.4rem] border-none flex items-center justify-center cursor-pointer transition-colors ${
+                  selectMode
+                    ? "bg-accent/15 text-accent"
+                    : "bg-transparent hover:bg-bg-hover text-txt-dim hover:text-txt-primary"
+                }`}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  width="13"
+                  height="13"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polyline points="9 11 12 14 22 4" />
+                  <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+                </svg>
+              </button>
+            )}
+          </div>
         </div>
+
+        {/* Bulk action toolbar */}
+        {selectMode && (
+          <div className="px-[0.55rem] py-[0.45rem] border-b border-border bg-bg-muted/60 flex flex-col gap-[0.35rem]">
+            <div className="flex items-center justify-between gap-2 text-[0.74rem]">
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedIds(
+                    selectedIds.length === sessions.length
+                      ? []
+                      : sessions.map((s) => s.id),
+                  )
+                }
+                className="bg-transparent border-none text-accent hover:underline cursor-pointer p-0 font-medium"
+              >
+                {selectedIds.length === sessions.length
+                  ? "Deselect all"
+                  : "Select all"}
+              </button>
+              <span className="text-txt-dim tabular-nums">
+                {selectedIds.length} selected
+              </span>
+            </div>
+            <div className="flex items-center gap-1 relative">
+              <button
+                type="button"
+                disabled={!selectedIds.length}
+                onClick={() => {
+                  void runBulk("archive");
+                }}
+                className="flex-1 bg-bg-surface hover:bg-bg-hover disabled:opacity-40 border border-border rounded-[0.45rem] py-[0.28rem] text-[0.74rem] text-txt-primary cursor-pointer transition-colors"
+              >
+                Archive
+              </button>
+              <button
+                type="button"
+                disabled={!selectedIds.length}
+                onClick={() => setBulkFolderOpen((v) => !v)}
+                className="flex-1 bg-bg-surface hover:bg-bg-hover disabled:opacity-40 border border-border rounded-[0.45rem] py-[0.28rem] text-[0.74rem] text-txt-primary cursor-pointer transition-colors"
+              >
+                Move
+              </button>
+              <button
+                type="button"
+                disabled={!selectedIds.length}
+                onClick={() => {
+                  void runBulk("delete");
+                }}
+                className="flex-1 bg-bg-surface hover:bg-[#2d1515] disabled:opacity-40 border border-border rounded-[0.45rem] py-[0.28rem] text-[0.74rem] text-[#e05252] cursor-pointer transition-colors"
+              >
+                Delete
+              </button>
+              {bulkFolderOpen && (
+                <div className="absolute top-full left-0 right-0 mt-1 bg-bg-surface border border-border rounded-[0.55rem] shadow-lg p-1 z-30 flex flex-col gap-[0.1rem]">
+                  {folders.map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => {
+                        void runBulk("move", f.id);
+                      }}
+                      className="w-full text-left px-2.5 py-[0.35rem] text-[0.8rem] text-txt-primary bg-transparent hover:bg-bg-hover border-none rounded-[0.35rem] cursor-pointer truncate"
+                    >
+                      {f.name}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void runBulk("move", null);
+                    }}
+                    className="w-full text-left px-2.5 py-[0.35rem] text-[0.78rem] text-txt-dim bg-transparent hover:bg-bg-hover border-none rounded-[0.35rem] cursor-pointer"
+                  >
+                    Remove from folder
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* New chat + Folders buttons */}
         <div className="px-[0.4rem] py-[0.4rem] border-b border-border flex flex-col gap-[0.1rem]">
@@ -212,6 +398,9 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
                 folders={folders}
                 isActive={s.id === currentSessionId}
                 isMenuOpen={openMenuId === s.id}
+                selectable={selectMode}
+                selected={selectedIds.includes(s.id)}
+                onToggleSelect={toggleSelectId}
                 onOpenMenu={() => setOpenMenuId(s.id)}
                 onCloseMenu={() => setOpenMenuId(null)}
                 onSelect={(id) => {
@@ -219,6 +408,9 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
                 }}
                 onDeleted={(id) => {
                   void handleDeleted(id);
+                }}
+                onArchived={(id) => {
+                  void handleArchived(id);
                 }}
                 onRenamed={handleRenamed}
                 onPinToggled={handlePinToggled}
@@ -386,6 +578,15 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
       )}
       {shortcutsOpen && (
         <ShortcutsModal onClose={() => setShortcutsOpen(false)} />
+      )}
+      {archiveOpen && (
+        <ArchivedChatsModal
+          onClose={() => setArchiveOpen(false)}
+          onRestored={refreshSessions}
+          onOpenChat={(id) => {
+            void handleSelect(id);
+          }}
+        />
       )}
     </>
   );

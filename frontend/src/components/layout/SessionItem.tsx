@@ -8,10 +8,14 @@ interface SessionItemProps {
   folders: Folder[];
   isActive: boolean;
   isMenuOpen: boolean;
+  selectable?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (id: string) => void;
   onOpenMenu: () => void;
   onCloseMenu: () => void;
   onSelect: (id: string) => void;
   onDeleted: (id: string) => void;
+  onArchived: (id: string) => void;
   onRenamed: (id: string, newTitle: string) => void;
   onPinToggled: (id: string, pinned: boolean) => void;
   onSharedChanged: (id: string, shared: boolean) => void;
@@ -23,10 +27,14 @@ export default function SessionItem({
   folders,
   isActive,
   isMenuOpen,
+  selectable = false,
+  selected = false,
+  onToggleSelect,
   onOpenMenu,
   onCloseMenu,
   onSelect,
   onDeleted,
+  onArchived,
   onRenamed,
   onPinToggled,
   onSharedChanged,
@@ -60,13 +68,27 @@ export default function SessionItem({
   return (
     <>
       <div
-        onClick={() => onSelect(session.id)}
-        className={`grid grid-cols-[1fr_auto_auto] items-center gap-[0.4rem] px-[0.65rem] py-[0.55rem] rounded-[0.65rem] cursor-pointer transition-all group ${
-          isActive
-            ? "bg-accent-dim shadow-[inset_0_0_0_1px_rgba(47,109,245,0.18)]"
-            : "hover:bg-bg-hover"
+        onClick={() =>
+          selectable ? onToggleSelect?.(session.id) : onSelect(session.id)
+        }
+        className={`grid ${selectable ? "grid-cols-[auto_1fr_auto]" : "grid-cols-[1fr_auto_auto]"} items-center gap-[0.4rem] px-[0.65rem] py-[0.55rem] rounded-[0.65rem] cursor-pointer transition-all group ${
+          selected
+            ? "bg-accent/15 shadow-[inset_0_0_0_1px_rgba(47,109,245,0.3)]"
+            : isActive && !selectable
+              ? "bg-accent-dim shadow-[inset_0_0_0_1px_rgba(47,109,245,0.18)]"
+              : "hover:bg-bg-hover"
         }`}
       >
+        {selectable && (
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={() => onToggleSelect?.(session.id)}
+            onClick={(e) => e.stopPropagation()}
+            aria-label={`Select ${title}`}
+            className="w-[14px] h-[14px] accent-accent cursor-pointer flex-shrink-0"
+          />
+        )}
         <span
           className={`text-[0.875rem] whitespace-nowrap overflow-hidden text-ellipsis flex items-center gap-[0.35rem] ${isActive ? "text-txt-primary" : "text-txt-muted dark:text-[#bbb]"}`}
         >
@@ -104,17 +126,19 @@ export default function SessionItem({
         <span className="text-[0.7rem] text-txt-dim whitespace-nowrap flex-shrink-0">
           {formatDate(session.updated_at)}
         </span>
-        <button
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={(e) => openMenu(e, e.currentTarget)}
-          className="bg-transparent border-none text-txt-dim cursor-pointer text-[1.1rem] leading-none px-[0.25rem] py-[0.15rem] opacity-0 group-hover:opacity-100 transition-opacity rounded-[0.3rem] hover:text-txt-primary hover:bg-bg-hover flex-shrink-0"
-          title="Options"
-        >
-          ⋮
-        </button>
+        {!selectable && (
+          <button
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => openMenu(e, e.currentTarget)}
+            className="bg-transparent border-none text-txt-dim cursor-pointer text-[1.1rem] leading-none px-[0.25rem] py-[0.15rem] opacity-0 group-hover:opacity-100 transition-opacity rounded-[0.3rem] hover:text-txt-primary hover:bg-bg-hover flex-shrink-0"
+            title="Options"
+          >
+            ⋮
+          </button>
+        )}
       </div>
 
-      {isMenuOpen && (
+      {isMenuOpen && !selectable && (
         <SessionContextMenu
           sessionId={session.id}
           pinned={isPinned}
@@ -130,6 +154,10 @@ export default function SessionItem({
           onDeleted={() => {
             onCloseMenu();
             onDeleted(session.id);
+          }}
+          onArchived={() => {
+            onCloseMenu();
+            onArchived(session.id);
           }}
           onRenamed={(newTitle) => {
             onCloseMenu();
