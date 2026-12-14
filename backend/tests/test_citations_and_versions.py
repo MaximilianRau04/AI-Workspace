@@ -74,8 +74,12 @@ def test_reply_versions_preserve_branches_and_switch_cleanly(authed_client, monk
     monkeypatch.setattr(rag, "retrieve", lambda *a, **k: "")
 
     chat_id = authed_client.post("/chats").json()["id"]
-    assert authed_client.post(f"/chats/{chat_id}/messages", json={"message": "Q1"}).status_code == 200
-    assert authed_client.post(f"/chats/{chat_id}/messages", json={"message": "Q2"}).status_code == 200
+    assert (
+        authed_client.post(f"/chats/{chat_id}/messages", json={"message": "Q1"}).status_code == 200
+    )
+    assert (
+        authed_client.post(f"/chats/{chat_id}/messages", json={"message": "Q2"}).status_code == 200
+    )
 
     # Regenerate / edit pair 0 -> creates version 2 while keeping version 1 (including Q2/Follow-up)
     regen = authed_client.post(

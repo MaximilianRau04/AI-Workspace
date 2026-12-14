@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import iterate_in_threadpool
 
 import llm
@@ -35,7 +35,7 @@ class ChatBody(BaseModel):
     message: str = ""
     attached_file: Optional[str] = None
     images: list[str] = []
-    pair_index: Optional[int] = None
+    pair_index: Optional[int] = Field(None, ge=0)
     web_search: bool = False
     code_interpreter: bool = False
     mcp_servers: list[str] = []
@@ -84,8 +84,8 @@ class BulkChatBody(BaseModel):
 
 
 class SwitchVersionBody(BaseModel):
-    pair_index: int
-    version_index: int
+    pair_index: int = Field(ge=0)
+    version_index: int = Field(ge=0)
 
 
 # ---------------------------------------------------------------------------
@@ -126,9 +126,7 @@ async def bulk_chats(
             if not folder:
                 raise HTTPException(status_code=404, detail="Folder not found")
 
-        q = db.query(ChatSession).filter(
-            ChatSession.user_id == user_id, ChatSession.id.in_(ids)
-        )
+        q = db.query(ChatSession).filter(ChatSession.user_id == user_id, ChatSession.id.in_(ids))
         if body.action == "delete":
             affected = q.delete(synchronize_session=False)
         elif body.action == "archive":
@@ -391,9 +389,7 @@ async def fork_shared_chat(token: str, current_user: dict = Depends(login_requir
     if not sess:
         raise HTTPException(status_code=404, detail="Shared chat not found")
     user_id = current_user["user_id"]
-    forked = chat_service.fork_session(
-        sess, user_id, include_private=False, title_suffix=""
-    )
+    forked = chat_service.fork_session(sess, user_id, include_private=False, title_suffix="")
     state.set_state(user_id, {"current_session": forked})
     return {"id": forked.id, "title": forked.title}
 
@@ -624,9 +620,8 @@ async def send_message(
 
         chat_service.save_session(sess, user_id)
 
-        v_info = chat_service.version_info(sess)
-        if v_info:
-            yield f"event: versions\ndata: {json.dumps(v_info)}\n\n"
+        # Always sent: an empty dict clears a stale switcher after summarization wiped versions.
+        yield f"event: versions\ndata: {json.dumps(chat_service.version_info(sess))}\n\n"
 
         if not sess.temporary and chat_service.should_extract_memory(sess.messages):
             import threading

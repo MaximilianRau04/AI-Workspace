@@ -55,6 +55,7 @@ def resolve_reasoning_effort(cfg: dict, override: str | None = None) -> str:
         return saved
     return "medium" if cfg.get("reasoning") else "off"
 
+
 MAX_AGENT_STEPS = 10
 TOOL_TRACE_MAX_CHARS = 2000  # per tool result kept in the chat history
 
@@ -162,15 +163,33 @@ def stream_chat(
     mcp_servers = mcp_servers or []
     if provider == "gemini":
         yield from _stream_gemini(
-            messages, system_prompt, cfg, web_search, code_interpreter, mcp_servers, reasoning_effort
+            messages,
+            system_prompt,
+            cfg,
+            web_search,
+            code_interpreter,
+            mcp_servers,
+            reasoning_effort,
         )
     elif provider == "openai":
         yield from _stream_openai(
-            messages, system_prompt, cfg, web_search, code_interpreter, mcp_servers, reasoning_effort
+            messages,
+            system_prompt,
+            cfg,
+            web_search,
+            code_interpreter,
+            mcp_servers,
+            reasoning_effort,
         )
     elif provider == "anthropic":
         yield from _stream_anthropic(
-            messages, system_prompt, cfg, web_search, code_interpreter, mcp_servers, reasoning_effort
+            messages,
+            system_prompt,
+            cfg,
+            web_search,
+            code_interpreter,
+            mcp_servers,
+            reasoning_effort,
         )
     else:
         raise ValueError(f"Unknown provider: {provider!r}")

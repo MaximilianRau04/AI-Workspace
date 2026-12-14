@@ -8,9 +8,7 @@ def test_resolve_reasoning_effort_precedence():
     assert llm.resolve_reasoning_effort({}) == "off"
     assert llm.resolve_reasoning_effort({"reasoning": True}) == "medium"
     assert llm.resolve_reasoning_effort({"reasoning": True, "reasoning_effort": "low"}) == "low"
-    assert (
-        llm.resolve_reasoning_effort({"reasoning_effort": "low"}, override="high") == "high"
-    )
+    assert llm.resolve_reasoning_effort({"reasoning_effort": "low"}, override="high") == "high"
     assert llm.resolve_reasoning_effort({"reasoning_effort": "high"}, override="off") == "off"
 
 

@@ -52,11 +52,21 @@ def test_bulk_archive_move_unarchive_and_delete(authed_client):
     assert by_id[c3]["folder_id"] is None
 
     # Bulk archive + unarchive
-    assert authed_client.post("/chats/bulk", json={"ids": [c1, c2], "action": "archive"}).json()["affected"] == 2
+    assert (
+        authed_client.post("/chats/bulk", json={"ids": [c1, c2], "action": "archive"}).json()[
+            "affected"
+        ]
+        == 2
+    )
     assert [c["id"] for c in authed_client.get("/chats").json()["chats"]] == [c3]
     assert len(authed_client.get("/chats", params={"archived": "true"}).json()["chats"]) == 2
 
-    assert authed_client.post("/chats/bulk", json={"ids": [c1], "action": "unarchive"}).json()["affected"] == 1
+    assert (
+        authed_client.post("/chats/bulk", json={"ids": [c1], "action": "unarchive"}).json()[
+            "affected"
+        ]
+        == 1
+    )
     assert {c["id"] for c in authed_client.get("/chats").json()["chats"]} == {c1, c3}
 
     # Bulk delete

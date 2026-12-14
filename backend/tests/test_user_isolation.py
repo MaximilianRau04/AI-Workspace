@@ -47,12 +47,13 @@ def test_chats_are_isolated(two_users):
     assert bob.post(f"/chats/{chat_id}/fork").status_code == 404
     assert bob.patch(f"/chats/{chat_id}/archive", json={"archived": True}).status_code == 404
     assert (
-        bob.patch(f"/chats/{chat_id}/versions", json={"pair_index": 0, "version_index": 0}).status_code
+        bob.patch(
+            f"/chats/{chat_id}/versions", json={"pair_index": 0, "version_index": 0}
+        ).status_code
         == 404
     )
     assert (
-        bob.post("/chats/bulk", json={"ids": [chat_id], "action": "delete"}).json()["affected"]
-        == 0
+        bob.post("/chats/bulk", json={"ids": [chat_id], "action": "delete"}).json()["affected"] == 0
     )
     assert alice.get(f"/chats/{chat_id}").status_code == 200
     assert bob.get("/chats/search", params={"q": "Alice"}).json()["results"] == []

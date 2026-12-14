@@ -22,7 +22,9 @@ def test_search_matches_titles_and_message_bodies_with_snippets(authed_client):
             ("user", "Can you explain how PostgreSQL vacuuming works?"),
             (
                 "model",
-                "Sure! " + ("background context " * 8) + "PostgreSQL autovacuum cleans dead tuples.",
+                "Sure! "
+                + ("background context " * 8)
+                + "PostgreSQL autovacuum cleans dead tuples.",
             ),
         ],
     )
