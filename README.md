@@ -152,7 +152,7 @@ The active provider and model are configured via the ⚙️ Settings button → 
 - **Streaming responses** with typewriter effect
 - **Persistent chat sessions** with sidebar for switching between conversations
 - **Auto-summarization** - old messages are summarized automatically to keep context efficient
-- **Syntax highlighting** - code blocks highlighted via highlight.js
+- **Syntax highlighting & math** - code blocks highlighted via highlight.js, LaTeX equations rendered via KaTeX, and live artifact previews for HTML, SVG, React (JSX/TSX), and Mermaid diagrams
 - **Agentic ReAct loop** - the model autonomously decides when and how often to call tools; it can chain multiple tool calls in a single turn (e.g. search → read page → run code → answer) up to a configurable step limit (`MAX_AGENT_STEPS`)
 - **Web search** - enable via the ➕ tools menu; the agent searches via DuckDuckGo and fetches URLs as needed - you control access, the model decides usage
 - **Code interpreter** - enable via the ➕ tools menu; the agent can write and execute code in isolated Docker containers (no network, memory/CPU limits); supported languages: Python, JavaScript, TypeScript (Deno), Bash, Ruby, PHP, Perl, Elixir, Lua, C, C++, Java, Go, Rust, C# (Mono) - Java class must be named `Main`
@@ -160,10 +160,11 @@ The active provider and model are configured via the ⚙️ Settings button → 
 - **Voice input** - microphone button (Chrome / Edge only)
 - **Voice output** - play button under each reply, or the speaker button next to the mic to read replies aloud while they are generated; playback starts after the first sentence (powered by [edge-tts](https://github.com/rany2/edge-tts))
 - **Temporary chats** - toggle in the header on the start screen; not saved, not titled, and they neither use nor update the user's memory
-- **Export & share** - from a chat's ⋮ menu: download as Markdown or JSON, or create a public read-only link (`/s/<token>`) that can be revoked again
-- **Keyboard shortcuts** - `Ctrl/⌘+K` search chats, `Ctrl/⌘+Shift+O` new chat, `Esc` stop generating, `Shift+Esc` focus the input
+- **Branching, export & share** - branch a chat from any assistant reply into a new conversation; from a chat's ⋮ menu, download as Markdown or JSON, or create a public read-only link (`/s/<token>`) that signed-in users can copy and continue
+- **Full-text search & slash commands** - `Ctrl/⌘+K` searches chat titles and message contents with snippets; type `/` in the input to quickly pick saved prompts or toggle tools
+- **Keyboard shortcuts** - `Ctrl/⌘+K` search, `Ctrl/⌘+Shift+O` new chat, `Esc` stop generating, `Shift+Esc` focus the input, `Ctrl/⌘+/` show all shortcuts
 - **Document RAG** - upload `.txt`, `.md`, or `.pdf` files; the bot retrieves relevant passages automatically (requires Gemini API key for embeddings)
-- **Image input** - attach up to 6 images (PNG/JPEG/GIF/WebP) per message via the 🖼️ button; sent to the model's native vision API (Gemini, OpenAI, Anthropic) and kept in the conversation history for follow-up questions
+- **Image input** - attach up to 6 images (PNG/JPEG/GIF/WebP) per message via the 📎 button, drag & drop, or pasting from the clipboard (`Ctrl/⌘+V`); sent to the model's native vision API (Gemini, OpenAI, Anthropic) and kept in the conversation history for follow-up questions
 - **Configurable system prompt** - via the ⚙️ settings button
 - **Token usage indicator** - ring graph next to the input bar (Gemini only)
 - **Light / dark theme** toggle
