@@ -150,9 +150,12 @@ The active provider and model are configured via the ⚙️ Settings button → 
 - **Multi-provider LLM** - switch between Gemini, OpenAI, Anthropic, or any local model via Ollama/LM Studio without restarting
 - **User accounts** - register & login; each user has their own isolated chat history
 - **Streaming responses** with typewriter effect
-- **Persistent chat sessions** with sidebar for switching between conversations
+- **Persistent chat sessions** with sidebar, pinning, folders, archiving, and multi-select bulk actions (archive, move, delete)
 - **Auto-summarization** - old messages are summarized automatically to keep context efficient
 - **Syntax highlighting & math** - code blocks highlighted via highlight.js, LaTeX equations rendered via KaTeX, and live artifact previews for HTML, SVG, React (JSX/TSX), and Mermaid diagrams
+- **Reasoning effort** - configurable reasoning level (`off` / `low` / `medium` / `high`) globally in Settings or per message via the ➕ tools menu / `/think-*` slash commands
+- **Reply versions, branching & quote-to-reply** - regenerate or edit messages while keeping previous versions (`‹ 1 / 2 ›`), branch from any reply into a new chat, or highlight text in a reply to quote it into the input
+- **Persistent citations** - web search links, RAG document passages, and tool calls stay attached as an expandable sources bar under each reply
 - **Agentic ReAct loop** - the model autonomously decides when and how often to call tools; it can chain multiple tool calls in a single turn (e.g. search → read page → run code → answer) up to a configurable step limit (`MAX_AGENT_STEPS`)
 - **Web search** - enable via the ➕ tools menu; the agent searches via DuckDuckGo and fetches URLs as needed - you control access, the model decides usage
 - **Code interpreter** - enable via the ➕ tools menu; the agent can write and execute code in isolated Docker containers (no network, memory/CPU limits); supported languages: Python, JavaScript, TypeScript (Deno), Bash, Ruby, PHP, Perl, Elixir, Lua, C, C++, Java, Go, Rust, C# (Mono) - Java class must be named `Main`
@@ -160,7 +163,7 @@ The active provider and model are configured via the ⚙️ Settings button → 
 - **Voice input** - microphone button (Chrome / Edge only)
 - **Voice output** - play button under each reply, or the speaker button next to the mic to read replies aloud while they are generated; playback starts after the first sentence (powered by [edge-tts](https://github.com/rany2/edge-tts))
 - **Temporary chats** - toggle in the header on the start screen; not saved, not titled, and they neither use nor update the user's memory
-- **Branching, export & share** - branch a chat from any assistant reply into a new conversation; from a chat's ⋮ menu, download as Markdown or JSON, or create a public read-only link (`/s/<token>`) that signed-in users can copy and continue
+- **Export & share** - from a chat's ⋮ menu, download as Markdown or JSON, or create a public read-only link (`/s/<token>`) that signed-in users can copy and continue
 - **Full-text search & slash commands** - `Ctrl/⌘+K` searches chat titles and message contents with snippets; type `/` in the input to quickly pick saved prompts or toggle tools
 - **Keyboard shortcuts** - `Ctrl/⌘+K` search, `Ctrl/⌘+Shift+O` new chat, `Esc` stop generating, `Shift+Esc` focus the input, `Ctrl/⌘+/` show all shortcuts
 - **Document RAG** - upload `.txt`, `.md`, or `.pdf` files; the bot retrieves relevant passages automatically (requires Gemini API key for embeddings)
