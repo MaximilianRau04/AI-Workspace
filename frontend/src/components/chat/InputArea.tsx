@@ -1,5 +1,10 @@
 import { useRef, useState, useEffect } from "react";
-import type { McpServer, Prompt, TokenUsage } from "../../types";
+import type {
+  McpServer,
+  Prompt,
+  ReasoningEffort,
+  TokenUsage,
+} from "../../types";
 import ToolsMenu from "./ToolsMenu";
 
 interface PendingImage {
@@ -11,6 +16,7 @@ interface InputAreaProps {
   onSend: (text: string) => void;
   onStop: () => void;
   restoredDraft?: { text: string; key: number } | null;
+  quotedInsert?: { text: string; key: number } | null;
   autoRead: boolean;
   onToggleAutoRead: () => void;
   isStreaming: boolean;
@@ -26,6 +32,8 @@ interface InputAreaProps {
   onToggleWebSearch: () => void;
   codeInterpreter: boolean;
   onToggleCodeInterpreter: () => void;
+  reasoningEffort: ReasoningEffort | null;
+  onSelectReasoningEffort: (effort: ReasoningEffort | null) => void;
   mcpServers: McpServer[];
   enabledMcpServerIds: string[];
   onToggleMcpServer: (id: string) => void;
@@ -154,6 +162,7 @@ export default function InputArea({
   onSend,
   onStop,
   restoredDraft,
+  quotedInsert,
   autoRead,
   onToggleAutoRead,
   isStreaming,
@@ -169,6 +178,8 @@ export default function InputArea({
   onToggleWebSearch,
   codeInterpreter,
   onToggleCodeInterpreter,
+  reasoningEffort,
+  onSelectReasoningEffort,
   mcpServers,
   enabledMcpServerIds,
   onToggleMcpServer,
@@ -217,6 +228,34 @@ export default function InputArea({
             description: "Toggle read replies aloud",
             badge: autoRead ? "On" : "Off",
             run: onToggleAutoRead,
+          },
+          {
+            id: "reasoning:high",
+            command: "/think-high",
+            description: "Set reasoning effort to high",
+            badge: reasoningEffort === "high" ? "Active" : undefined,
+            run: () => onSelectReasoningEffort("high"),
+          },
+          {
+            id: "reasoning:medium",
+            command: "/think-medium",
+            description: "Set reasoning effort to medium",
+            badge: reasoningEffort === "medium" ? "Active" : undefined,
+            run: () => onSelectReasoningEffort("medium"),
+          },
+          {
+            id: "reasoning:low",
+            command: "/think-low",
+            description: "Set reasoning effort to low",
+            badge: reasoningEffort === "low" ? "Active" : undefined,
+            run: () => onSelectReasoningEffort("low"),
+          },
+          {
+            id: "reasoning:off",
+            command: "/think-off",
+            description: "Turn reasoning off for this chat",
+            badge: reasoningEffort === "off" ? "Active" : undefined,
+            run: () => onSelectReasoningEffort("off"),
           },
           ...(selectedPromptId
             ? [
@@ -272,6 +311,21 @@ export default function InputArea({
     if (!restoredDraft?.text) return;
     setText((prev) => (prev.trim() ? prev : restoredDraft.text));
   }, [restoredDraft]);
+
+  useEffect(() => {
+    if (!quotedInsert?.text) return;
+    const quoted = quotedInsert.text
+      .split("\n")
+      .map((line) => `> ${line}`)
+      .join("\n");
+    setText((prev) => (prev.trim() ? `${quoted}\n\n${prev}` : `${quoted}\n\n`));
+    setTimeout(() => {
+      const ta = textareaRef.current;
+      if (!ta) return;
+      ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+    }, 0);
+  }, [quotedInsert]);
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (showSlashMenu) {
@@ -341,21 +395,37 @@ export default function InputArea({
 
   return (
     <div className="w-[calc(100%-3rem)] max-w-[760px] mx-auto mb-5 flex-shrink-0">
-      {/* Active prompt badge */}
-      {selectedPrompt && (
-        <div className="flex items-center gap-2 pb-[0.4rem]">
-          <span className="inline-flex items-center gap-[0.4rem] bg-accent/10 border border-accent/30 text-accent rounded-full px-3 py-[0.2rem] text-[0.76rem] font-medium">
-            <span>Prompt: {selectedPrompt.name}</span>
-            <button
-              type="button"
-              onClick={() => onSelectPrompt(null)}
-              title="Reset to default prompt"
-              aria-label="Reset prompt"
-              className="bg-transparent border-none text-accent/80 hover:text-accent cursor-pointer p-0 leading-none flex items-center"
-            >
-              ×
-            </button>
-          </span>
+      {/* Active prompt / reasoning badges */}
+      {(selectedPrompt || reasoningEffort) && (
+        <div className="flex items-center flex-wrap gap-2 pb-[0.4rem]">
+          {selectedPrompt && (
+            <span className="inline-flex items-center gap-[0.4rem] bg-accent/10 border border-accent/30 text-accent rounded-full px-3 py-[0.2rem] text-[0.76rem] font-medium">
+              <span>Prompt: {selectedPrompt.name}</span>
+              <button
+                type="button"
+                onClick={() => onSelectPrompt(null)}
+                title="Reset to default prompt"
+                aria-label="Reset prompt"
+                className="bg-transparent border-none text-accent/80 hover:text-accent cursor-pointer p-0 leading-none flex items-center"
+              >
+                ×
+              </button>
+            </span>
+          )}
+          {reasoningEffort && (
+            <span className="inline-flex items-center gap-[0.4rem] bg-bg-muted border border-border text-txt-muted rounded-full px-3 py-[0.2rem] text-[0.76rem] font-medium">
+              <span className="capitalize">Reasoning: {reasoningEffort}</span>
+              <button
+                type="button"
+                onClick={() => onSelectReasoningEffort(null)}
+                title="Reset to model default"
+                aria-label="Reset reasoning effort"
+                className="bg-transparent border-none text-txt-dim hover:text-txt-primary cursor-pointer p-0 leading-none flex items-center"
+              >
+                ×
+              </button>
+            </span>
+          )}
         </div>
       )}
 
@@ -511,6 +581,8 @@ export default function InputArea({
             onToggleWebSearch={onToggleWebSearch}
             codeInterpreter={codeInterpreter}
             onToggleCodeInterpreter={onToggleCodeInterpreter}
+            reasoningEffort={reasoningEffort}
+            onSelectReasoningEffort={onSelectReasoningEffort}
             mcpServers={mcpServers}
             enabledMcpServerIds={enabledMcpServerIds}
             onToggleMcpServer={onToggleMcpServer}

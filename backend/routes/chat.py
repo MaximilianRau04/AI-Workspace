@@ -40,6 +40,7 @@ class ChatBody(BaseModel):
     code_interpreter: bool = False
     mcp_servers: list[str] = []
     prompt_id: Optional[str] = None
+    reasoning_effort: Optional[Literal["off", "low", "medium", "high"]] = None
 
     @field_validator("images")
     @classmethod
@@ -72,19 +73,82 @@ class ForkBody(BaseModel):
     pair_index: Optional[int] = None
 
 
+class ArchiveBody(BaseModel):
+    archived: bool
+
+
+class BulkChatBody(BaseModel):
+    ids: list[str]
+    action: Literal["delete", "archive", "unarchive", "move"]
+    folder_id: str | None = None
+
+
+class SwitchVersionBody(BaseModel):
+    pair_index: int
+    version_index: int
+
+
 # ---------------------------------------------------------------------------
 # Session management
 # ---------------------------------------------------------------------------
 
 
 @router.get("/chats")
-async def list_chats(current_user: dict = Depends(login_required)):
+async def list_chats(
+    archived: bool = False,
+    current_user: dict = Depends(login_required),
+):
     user_id = current_user["user_id"]
     user_state = state.get_or_init(user_id)
     return {
-        "chats": chat_service.list_sessions(user_id),
+        "chats": chat_service.list_sessions(user_id, archived=archived),
         "current_id": user_state["current_session"].id,
     }
+
+
+@router.post("/chats/bulk")
+async def bulk_chats(
+    body: BulkChatBody,
+    current_user: dict = Depends(login_required),
+):
+    user_id = current_user["user_id"]
+    ids = [i for i in dict.fromkeys(body.ids) if i]
+    if not ids:
+        return {"ok": True, "affected": 0}
+
+    with get_session() as db:
+        if body.action == "move" and body.folder_id is not None:
+            folder = (
+                db.query(Folder)
+                .filter(Folder.id == body.folder_id, Folder.user_id == user_id)
+                .first()
+            )
+            if not folder:
+                raise HTTPException(status_code=404, detail="Folder not found")
+
+        q = db.query(ChatSession).filter(
+            ChatSession.user_id == user_id, ChatSession.id.in_(ids)
+        )
+        if body.action == "delete":
+            affected = q.delete(synchronize_session=False)
+        elif body.action == "archive":
+            affected = q.update({"archived": True, "pinned": False}, synchronize_session=False)
+        elif body.action == "unarchive":
+            affected = q.update({"archived": False}, synchronize_session=False)
+        else:  # move
+            affected = q.update({"folder_id": body.folder_id}, synchronize_session=False)
+
+    user_state = state.get_or_init(user_id)
+    if body.action == "delete" and user_state["current_session"].id in ids:
+        remaining = chat_service.list_sessions(user_id)
+        new_sess = (
+            chat_service.get_session_by_id(remaining[0].id, user_id)
+            if remaining
+            else chat_service.create_session(user_id)
+        )
+        state.set_state(user_id, {"current_session": new_sess})
+
+    return {"ok": True, "affected": affected}
 
 
 @router.post("/chats")
@@ -121,7 +185,57 @@ async def get_chat(chat_id: str, current_user: dict = Depends(login_required)):
         "title": sess.title or "",
         "messages": [m.model_dump(exclude={"tool_calls"}) for m in sess.messages],
         "prompt_id": sess.prompt_id,
+        "version_info": chat_service.version_info(sess),
     }
+
+
+@router.patch("/chats/{chat_id}/versions")
+async def switch_chat_version(
+    chat_id: str,
+    body: SwitchVersionBody,
+    current_user: dict = Depends(login_required),
+):
+    user_id = current_user["user_id"]
+    user_state = state.get_or_init(user_id)
+    if user_state["current_session"].id == chat_id:
+        sess = user_state["current_session"]
+    else:
+        sess = chat_service.get_session_by_id(chat_id, user_id)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Chat not found")
+        state.set_state(user_id, {"current_session": sess})
+
+    if not chat_service.switch_version(sess, body.pair_index, body.version_index):
+        raise HTTPException(status_code=400, detail="Invalid version index")
+    chat_service.save_session(sess, user_id)
+    return {
+        "id": sess.id,
+        "title": sess.title or "",
+        "messages": [m.model_dump(exclude={"tool_calls"}) for m in sess.messages],
+        "prompt_id": sess.prompt_id,
+        "version_info": chat_service.version_info(sess),
+    }
+
+
+@router.patch("/chats/{chat_id}/archive")
+async def archive_chat(
+    chat_id: str,
+    body: ArchiveBody,
+    current_user: dict = Depends(login_required),
+):
+    user_id = current_user["user_id"]
+    with get_session() as db:
+        sess = (
+            db.query(ChatSession)
+            .filter(ChatSession.id == chat_id, ChatSession.user_id == user_id)
+            .first()
+        )
+        if not sess:
+            raise HTTPException(status_code=404, detail="Chat not found")
+        sess.archived = body.archived
+        if body.archived:
+            sess.pinned = False
+    return {"ok": True, "archived": body.archived}
 
 
 @router.patch("/chats/{chat_id}")
@@ -363,7 +477,12 @@ async def send_message(
     if not user_message:
         raise HTTPException(status_code=400, detail="Empty message")
 
+    saved_before_edit = list(sess.messages) if body.pair_index is not None else None
+    saved_versions_before_edit = (
+        json.loads(json.dumps(sess.versions)) if body.pair_index is not None else None
+    )
     if body.pair_index is not None:
+        chat_service.snapshot_branch_before_edit(sess, body.pair_index)
         sess.messages = sess.messages[: body.pair_index * 2]
 
     sess.prompt_id = body.prompt_id
@@ -373,6 +492,7 @@ async def send_message(
         full_reply = ""
         usage_data: dict | None = None
         tool_traces: list[dict] = []
+        sources: list[dict] = []
 
         context = rag.retrieve(user_message, user_id, filename=body.attached_file)
         folder_context = (
@@ -380,6 +500,15 @@ async def send_message(
             if getattr(sess, "folder_id", None)
             else ""
         )
+        sources = chat_service.merge_sources(
+            sources, chat_service.extract_rag_sources(folder_context, scope="folder")
+        )
+        sources = chat_service.merge_sources(
+            sources, chat_service.extract_rag_sources(context, scope="global")
+        )
+        if sources:
+            yield f"event: sources\ndata: {json.dumps(sources)}\n\n"
+
         combined = "\n\n".join(filter(None, [folder_context, context]))
         augmented = f"{combined}\n\nUser: {user_message}" if combined else user_message
         messages = chat_service.build_chat_messages(
@@ -414,13 +543,14 @@ async def send_message(
             system_prompt = f"{system_prompt}\n\n---\n\n{suffix}" if system_prompt else suffix
 
         try:
-            for item in llm.stream_chat(
-                messages,
-                system_prompt,
-                web_search=body.web_search,
-                code_interpreter=body.code_interpreter,
-                mcp_servers=body.mcp_servers,
-            ):
+            stream_kwargs: dict = {
+                "web_search": body.web_search,
+                "code_interpreter": body.code_interpreter,
+                "mcp_servers": body.mcp_servers,
+            }
+            if body.reasoning_effort is not None:
+                stream_kwargs["reasoning_effort"] = body.reasoning_effort
+            for item in llm.stream_chat(messages, system_prompt, **stream_kwargs):
                 if isinstance(item, dict) and "usage" in item:
                     usage_data = item["usage"]
                     yield f"event: usage\ndata: {json.dumps(item['usage'])}\n\n"
@@ -432,20 +562,33 @@ async def send_message(
                     yield f"event: executing\ndata: {json.dumps(item['executing'])}\n\n"
                 elif isinstance(item, dict) and "code_result" in item:
                     yield f"event: code_result\ndata: {json.dumps(item['code_result'])}\n\n"
+                elif isinstance(item, dict) and "sources" in item:
+                    sources = chat_service.merge_sources(sources, item["sources"])
+                    yield f"event: sources\ndata: {json.dumps(sources)}\n\n"
                 elif isinstance(item, dict) and "tool_trace" in item:
                     tool_traces.append(item["tool_trace"])
                 else:
                     full_reply += item
                     yield f"data: {json.dumps(item)}\n\n"
         except Exception as e:
+            if saved_before_edit is not None:
+                sess.messages = saved_before_edit
+                sess.versions = saved_versions_before_edit or {}
             yield f"event: error\ndata: {json.dumps(_parse_error(e))}\n\n"
             yield 'data: "[DONE]"\n\n'
             return
 
         sess.messages.append(MessageSchema(role="user", parts=[user_message], images=body.images))
         sess.messages.append(
-            MessageSchema(role="model", parts=[full_reply], tool_calls=tool_traces)
+            MessageSchema(
+                role="model",
+                parts=[full_reply],
+                tool_calls=tool_traces,
+                sources=sources,
+            )
         )
+        if body.pair_index is not None:
+            chat_service.record_branch_after_reply(sess, body.pair_index)
 
         if usage_data:
             from models.usage import UsageRecord
@@ -469,6 +612,7 @@ async def send_message(
             sess.messages, sess.summary = chat_service.summarize_messages(
                 sess.messages, sess.summary
             )
+            sess.versions = {}
 
         if is_first and full_reply and not sess.temporary:
             try:
@@ -479,6 +623,10 @@ async def send_message(
                 pass
 
         chat_service.save_session(sess, user_id)
+
+        v_info = chat_service.version_info(sess)
+        if v_info:
+            yield f"event: versions\ndata: {json.dumps(v_info)}\n\n"
 
         if not sess.temporary and chat_service.should_extract_memory(sess.messages):
             import threading

@@ -3,10 +3,14 @@ import type {
   ChatDetail,
   SharedChat,
   ChatSearchResult,
+  ReasoningEffort,
 } from "../types";
 
-export async function getChats(): Promise<{ chats: Session[] }> {
-  const res = await fetch("/chats");
+export async function getChats(
+  archived = false,
+): Promise<{ chats: Session[] }> {
+  const url = archived ? "/chats?archived=true" : "/chats";
+  const res = await fetch(url);
   return res.json() as Promise<{ chats: Session[] }>;
 }
 
@@ -132,6 +136,50 @@ export async function pinChat(
   return res.json() as Promise<Record<string, unknown>>;
 }
 
+export async function archiveChat(
+  id: string,
+  archived: boolean,
+): Promise<Record<string, unknown>> {
+  const res = await fetch(`/chats/${id}/archive`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ archived }),
+  });
+  if (!res.ok) throw new Error(`Archive failed (${res.status})`);
+  return res.json() as Promise<Record<string, unknown>>;
+}
+
+export async function bulkChats(
+  ids: string[],
+  action: "delete" | "archive" | "unarchive" | "move",
+  folderId?: string | null,
+): Promise<{ ok: boolean; affected: number }> {
+  const res = await fetch("/chats/bulk", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids, action, folder_id: folderId ?? null }),
+  });
+  if (!res.ok) throw new Error(`Bulk action failed (${res.status})`);
+  return res.json() as Promise<{ ok: boolean; affected: number }>;
+}
+
+export async function switchChatVersion(
+  id: string,
+  pairIndex: number,
+  versionIndex: number,
+): Promise<ChatDetail> {
+  const res = await fetch(`/chats/${id}/versions`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      pair_index: pairIndex,
+      version_index: versionIndex,
+    }),
+  });
+  if (!res.ok) throw new Error(`Could not switch version (${res.status})`);
+  return res.json() as Promise<ChatDetail>;
+}
+
 export function streamMessage(
   chatId: string,
   message: string,
@@ -143,6 +191,7 @@ export function streamMessage(
   codeInterpreter: boolean = false,
   mcpServers: string[] = [],
   promptId: string | null = null,
+  reasoningEffort: ReasoningEffort | null = null,
 ): Promise<Response> {
   const body: Record<string, unknown> = {
     message,
@@ -153,6 +202,7 @@ export function streamMessage(
     mcp_servers: mcpServers,
     prompt_id: promptId,
   };
+  if (reasoningEffort !== null) body.reasoning_effort = reasoningEffort;
   if (pairIndex !== null && pairIndex !== undefined)
     body.pair_index = pairIndex;
   return fetch(`/chats/${chatId}/messages`, {

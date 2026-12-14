@@ -24,6 +24,7 @@ def _orm_to_schema(sess: ChatSession) -> ChatSessionSchema:
         user_id=sess.user_id,
         title=sess.title or "",
         summary=sess.summary or "",
+        versions=json.loads(sess.versions or "{}"),
         prompt_id=sess.prompt_id,
         created_at=sess.created_at,
         updated_at=sess.updated_at,
@@ -33,6 +34,7 @@ def _orm_to_schema(sess: ChatSession) -> ChatSessionSchema:
                 parts=[m.content],
                 images=json.loads(m.images or "[]"),
                 tool_calls=json.loads(m.tool_calls or "[]"),
+                sources=json.loads(m.sources or "[]"),
             )
             for m in sess.messages
         ],
@@ -44,11 +46,11 @@ def _orm_to_schema(sess: ChatSession) -> ChatSessionSchema:
 # ---------------------------------------------------------------------------
 
 
-def list_sessions(user_id: str) -> list[SessionListItem]:
+def list_sessions(user_id: str, *, archived: bool = False) -> list[SessionListItem]:
     with get_session() as db:
         rows = (
             db.query(ChatSession)
-            .filter(ChatSession.user_id == user_id)
+            .filter(ChatSession.user_id == user_id, ChatSession.archived == archived)
             .order_by(ChatSession.pinned.desc(), ChatSession.updated_at.desc())
             .all()
         )
@@ -58,6 +60,7 @@ def list_sessions(user_id: str) -> list[SessionListItem]:
                 title=r.title or "",
                 updated_at=r.updated_at,
                 pinned=r.pinned,
+                archived=bool(r.archived),
                 folder_id=r.folder_id,
                 shared=bool(r.share_token),
             )
@@ -93,6 +96,7 @@ def search_sessions(user_id: str, query: str, limit: int = 30) -> list[dict]:
             db.query(ChatSession)
             .filter(
                 ChatSession.user_id == user_id,
+                ChatSession.archived == False,  # noqa: E712
                 or_(ChatSession.title.ilike(pattern, escape="\\"), msg_match),
             )
             .order_by(ChatSession.pinned.desc(), ChatSession.updated_at.desc())
@@ -224,6 +228,9 @@ def fork_session(
                 parts=list(m.parts),
                 images=list(m.images),
                 tool_calls=list(m.tool_calls) if include_private else [],
+                sources=list(m.sources)
+                if include_private
+                else [s for s in m.sources if s.get("type") == "web"],
             )
             for m in msgs
         ],
@@ -253,6 +260,7 @@ def save_session(session: ChatSessionSchema, user_id: str) -> None:
         if sess:
             sess.title = session.title
             sess.summary = session.summary
+            sess.versions = json.dumps(session.versions, ensure_ascii=False)
             sess.prompt_id = session.prompt_id
             sess.updated_at = now
         else:
@@ -261,6 +269,7 @@ def save_session(session: ChatSessionSchema, user_id: str) -> None:
                 user_id=user_id,
                 title=session.title,
                 summary=session.summary,
+                versions=json.dumps(session.versions, ensure_ascii=False),
                 prompt_id=session.prompt_id,
                 created_at=session.created_at,
                 updated_at=now,
@@ -276,6 +285,7 @@ def save_session(session: ChatSessionSchema, user_id: str) -> None:
                     content=msg.parts[0],
                     images=json.dumps(msg.images),
                     tool_calls=json.dumps(msg.tool_calls, ensure_ascii=False),
+                    sources=json.dumps(msg.sources, ensure_ascii=False),
                     position=i,
                 )
             )
@@ -345,6 +355,124 @@ def export_markdown(sess: ChatSessionSchema) -> str:
             lines += [f"_[{len(m.images)} image(s) attached]_", ""]
         lines += [(m.parts[0] if m.parts else "").strip(), ""]
     return "\n".join(lines).rstrip() + "\n"
+
+
+# ---------------------------------------------------------------------------
+# Sources / citations & reply versions (pure, no DB)
+# ---------------------------------------------------------------------------
+
+
+def extract_rag_sources(context: str, scope: str = "global") -> list[dict]:
+    """Parse `[filename]\\nchunk` blocks returned by rag.retrieve* into citation dicts."""
+    if not context:
+        return []
+    _, _, body = context.partition("\n\n")
+    if not body:
+        return []
+    sources: list[dict] = []
+    seen: set[str] = set()
+    for block in body.split("\n\n---\n\n"):
+        block = block.strip()
+        if not block.startswith("[") or "]" not in block:
+            continue
+        header, _, snippet = block[1:].partition("]")
+        filename = header.strip()
+        if not filename or filename in seen:
+            continue
+        seen.add(filename)
+        flat = " ".join(snippet.split())
+        sources.append(
+            {
+                "type": "doc",
+                "title": filename,
+                "snippet": flat[:200],
+                "scope": scope,
+            }
+        )
+    return sources
+
+
+def merge_sources(existing: list[dict], incoming: list[dict]) -> list[dict]:
+    """Deduplicate sources by (type, url or title) while keeping insertion order."""
+    merged = list(existing)
+    seen = {(s.get("type"), s.get("url") or s.get("title")) for s in merged}
+    for s in incoming:
+        key = (s.get("type"), s.get("url") or s.get("title"))
+        if key not in seen:
+            seen.add(key)
+            merged.append(s)
+    return merged
+
+
+def version_info(sess: ChatSessionSchema) -> dict[str, dict]:
+    """Summary of available reply versions per pair_index for the UI switcher."""
+    info: dict[str, dict] = {}
+    msg_count = len(sess.messages)
+    for k, entry in (sess.versions or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        variants = entry.get("variants") or []
+        if len(variants) <= 1:
+            continue
+        try:
+            pair_idx = int(k)
+        except ValueError:
+            continue
+        if pair_idx * 2 >= msg_count:
+            continue
+        active = int(entry.get("active", 0))
+        info[k] = {"index": max(0, min(active, len(variants) - 1)), "total": len(variants)}
+    return info
+
+
+def snapshot_branch_before_edit(sess: ChatSessionSchema, pair_index: int) -> None:
+    """Save the current tail from `pair_index` onward before truncating for regenerate/edit."""
+    cut = pair_index * 2
+    if cut >= len(sess.messages):
+        return
+    tail = [m.model_dump() for m in sess.messages[cut:]]
+    key = str(pair_index)
+    entry = sess.versions.get(key)
+    if not entry or not entry.get("variants"):
+        sess.versions[key] = {"active": 0, "variants": [tail]}
+    else:
+        active = int(entry.get("active", 0))
+        if 0 <= active < len(entry["variants"]):
+            entry["variants"][active] = tail
+    # Drop deeper branch points from the replaced tail so indices stay consistent.
+    for other in [k for k in list(sess.versions.keys()) if k.isdigit() and int(k) > pair_index]:
+        del sess.versions[other]
+
+
+def record_branch_after_reply(sess: ChatSessionSchema, pair_index: int) -> None:
+    """Append the newly generated tail as the active variant at `pair_index`."""
+    key = str(pair_index)
+    entry = sess.versions.get(key)
+    if not entry:
+        return
+    tail = [m.model_dump() for m in sess.messages[pair_index * 2 :]]
+    entry["variants"].append(tail)
+    entry["active"] = len(entry["variants"]) - 1
+
+
+def switch_version(sess: ChatSessionSchema, pair_index: int, version_index: int) -> bool:
+    """Switch the active branch at `pair_index` to `version_index`, preserving the current tail."""
+    key = str(pair_index)
+    entry = sess.versions.get(key)
+    if not entry:
+        return False
+    variants = entry.get("variants") or []
+    if not (0 <= version_index < len(variants)):
+        return False
+    cut = pair_index * 2
+    active = int(entry.get("active", 0))
+    if 0 <= active < len(variants) and cut <= len(sess.messages):
+        variants[active] = [m.model_dump() for m in sess.messages[cut:]]
+    entry["active"] = version_index
+    sess.messages = sess.messages[:cut] + [MessageSchema(**m) for m in variants[version_index]]
+    for other in [k for k in list(sess.versions.keys()) if k.isdigit() and int(k) > pair_index]:
+        del sess.versions[other]
+    return True
 
 
 # ---------------------------------------------------------------------------

@@ -27,6 +27,7 @@ DEFAULTS: dict = {
     "api_key": "",
     "base_url": "",
     "reasoning": False,
+    "reasoning_effort": None,
     "presets": [],
     "stt_backend": "google",
     "tts_voice": "de-DE-ConradNeural",
@@ -35,6 +36,24 @@ DEFAULTS: dict = {
     # Left empty by default — filled in by the user in Settings, since prices vary and change.
     "pricing": {},
 }
+
+REASONING_EFFORTS = ("off", "low", "medium", "high")
+_GEMINI_THINKING_BUDGETS = {"low": 2048, "medium": 8192, "high": 24576}
+_ANTHROPIC_THINKING_BUDGETS = {"low": 2048, "medium": 10000, "high": 24000}
+
+
+def resolve_reasoning_effort(cfg: dict, override: str | None = None) -> str:
+    """Resolve effective reasoning effort ('off'|'low'|'medium'|'high').
+
+    Explicit per-request override wins, then saved `reasoning_effort`, then
+    the legacy boolean `reasoning` flag.
+    """
+    if override in REASONING_EFFORTS:
+        return override
+    saved = cfg.get("reasoning_effort")
+    if saved in REASONING_EFFORTS:
+        return saved
+    return "medium" if cfg.get("reasoning") else "off"
 
 MAX_AGENT_STEPS = 10
 TOOL_TRACE_MAX_CHARS = 2000  # per tool result kept in the chat history
@@ -126,6 +145,7 @@ def stream_chat(
     web_search: bool = False,
     code_interpreter: bool = False,
     mcp_servers: list[str] | None = None,
+    reasoning_effort: str | None = None,
 ) -> Iterator[str | dict]:
     """
     Yield text chunks from the configured LLM.
@@ -142,15 +162,15 @@ def stream_chat(
     mcp_servers = mcp_servers or []
     if provider == "gemini":
         yield from _stream_gemini(
-            messages, system_prompt, cfg, web_search, code_interpreter, mcp_servers
+            messages, system_prompt, cfg, web_search, code_interpreter, mcp_servers, reasoning_effort
         )
     elif provider == "openai":
         yield from _stream_openai(
-            messages, system_prompt, cfg, web_search, code_interpreter, mcp_servers
+            messages, system_prompt, cfg, web_search, code_interpreter, mcp_servers, reasoning_effort
         )
     elif provider == "anthropic":
         yield from _stream_anthropic(
-            messages, system_prompt, cfg, web_search, code_interpreter, mcp_servers
+            messages, system_prompt, cfg, web_search, code_interpreter, mcp_servers, reasoning_effort
         )
     else:
         raise ValueError(f"Unknown provider: {provider!r}")
@@ -237,7 +257,14 @@ def _to_anthropic_messages(messages: list[dict]) -> list[dict]:
     return result
 
 
-def _cot_addendum() -> str:
+def _cot_addendum(effort: str = "medium") -> str:
+    if effort == "low":
+        return "\n\nBefore answering, briefly note your reasoning inside <think></think> tags."
+    if effort == "high":
+        return (
+            "\n\nBefore answering, reason thoroughly step by step and check edge cases "
+            "inside <think></think> tags."
+        )
     return "\n\nBefore answering, reason step by step inside <think></think> tags."
 
 
@@ -313,13 +340,34 @@ def _dispatch_tool(name: str, args: dict) -> tuple[list[dict], str]:
 
         short_name = name.split("__", 2)[-1]
         label = f"{short_name}({', '.join(f'{k}={v}' for k, v in args.items())})"
-        return [{"searching": label}], mcp_manager.call_tool_sync(name, args)
+        return [
+            {"searching": label},
+            {"sources": [{"type": "tool", "name": name, "title": f"MCP: {short_name}"}]},
+        ], mcp_manager.call_tool_sync(name, args)
     if name == "web_search":
         query = args.get("query", "")
-        return [{"searching": query}], format_results(web_search(query))
+        raw_results = web_search(query)
+        sources = [
+            {
+                "type": "web",
+                "title": r.get("title") or r.get("url", ""),
+                "url": r.get("url", ""),
+                "snippet": (r.get("snippet") or "")[:200],
+            }
+            for r in raw_results
+            if r.get("url")
+        ]
+        events: list[dict] = [{"searching": query}]
+        if sources:
+            events.append({"sources": sources})
+        return events, format_results(raw_results)
     if name == "fetch_url":
         url = args.get("url", "")
-        return [{"searching": url}], fetch_url(url)
+        text = fetch_url(url)
+        events = [{"searching": url}]
+        if url:
+            events.append({"sources": [{"type": "web", "title": url, "url": url, "snippet": ""}]})
+        return events, text
     if name == "execute_code":
         lang = args.get("language", "python")
         code = args.get("code", "")
@@ -327,6 +375,15 @@ def _dispatch_tool(name: str, args: dict) -> tuple[list[dict], str]:
         return [
             {"executing": {"language": lang, "code": code}},
             {"code_result": {"language": lang, "code": code, **result}},
+            {
+                "sources": [
+                    {
+                        "type": "tool",
+                        "name": "execute_code",
+                        "title": f"Code ({lang}, exit {result['exit_code']})",
+                    }
+                ]
+            },
         ], format_code_result(result)
     return [], f"Unknown tool: {name}"
 
@@ -526,6 +583,7 @@ def _stream_gemini(
     web_search_enabled=False,
     code_interpreter=False,
     mcp_servers: list[str] | None = None,
+    reasoning_effort: str | None = None,
 ):
     import google.generativeai as genai
 
@@ -535,16 +593,16 @@ def _stream_gemini(
         raise ValueError("Last message must be from the user.")
 
     history = [{"role": m["role"], "parts": _gemini_parts(m)} for m in messages[:-1]]
-    reasoning = cfg.get("reasoning", False)
+    effort = resolve_reasoning_effort(cfg, reasoning_effort)
+    reasoning = effort != "off"
     model_name = cfg["model"]
 
     use_native = reasoning and any(model_name.startswith(m) for m in _GEMINI_THINKING_MODELS)
 
     actual_prompt = system_prompt
     if not use_native and reasoning:
-        actual_prompt = (
-            (system_prompt + _cot_addendum()).strip() if system_prompt else _cot_addendum().strip()
-        )
+        cot = _cot_addendum(effort)
+        actual_prompt = (system_prompt + cot).strip() if system_prompt else cot.strip()
 
     fn_decls = [
         genai.protos.FunctionDeclaration(
@@ -556,11 +614,13 @@ def _stream_gemini(
     ]
     tools_list = [genai.protos.Tool(function_declarations=fn_decls)] if fn_decls else None
 
+    thinking_budget = _GEMINI_THINKING_BUDGETS.get(effort, 8192)
+
     def _make_model(with_thinking):
         gc = None
         if with_thinking:
             try:
-                gc = genai.GenerationConfig(thinking_config={"thinking_budget": 8192})
+                gc = genai.GenerationConfig(thinking_config={"thinking_budget": thinking_budget})
             except Exception:
                 with_thinking = False
         m = genai.GenerativeModel(
@@ -657,7 +717,7 @@ def _generate_gemini(prompt, cfg):
 # ---------------------------------------------------------------------------
 
 # Models that reason internally — no separate thinking stream is exposed
-_OPENAI_NATIVE_REASONING = ("o1", "o3", "o4", "o-")
+_OPENAI_NATIVE_REASONING = ("o1", "o3", "o4", "o-", "gpt-5")
 
 # Ollama models that output <think>...</think> tags natively
 _OLLAMA_THINK_TAG_MODELS = ("deepseek-r1", "qwq", "phi4-reasoning")
@@ -680,9 +740,11 @@ def _stream_openai(
     web_search_enabled=False,
     code_interpreter=False,
     mcp_servers: list[str] | None = None,
+    reasoning_effort: str | None = None,
 ):
     client = _openai_client(cfg)
-    reasoning = cfg.get("reasoning", False)
+    effort = resolve_reasoning_effort(cfg, reasoning_effort)
+    reasoning = effort != "off"
     model = cfg["model"]
     is_ollama = bool(cfg.get("base_url"))
 
@@ -708,7 +770,7 @@ def _stream_openai(
         oai_messages.append({"role": role, "content": system_prompt})
 
     if reasoning and not is_native_reasoning and not is_think_tag_model:
-        cot = _cot_addendum()
+        cot = _cot_addendum(effort)
         if oai_messages:
             oai_messages[0]["content"] += cot
         else:
@@ -781,6 +843,8 @@ def _stream_openai(
         create_kwargs: dict = {"model": model, "messages": list(current_messages), "stream": True}
         if tools_param:
             create_kwargs["tools"] = tools_param
+        if is_native_reasoning and effort != "off":
+            create_kwargs["reasoning_effort"] = effort
         if not is_ollama:
             create_kwargs["stream_options"] = {"include_usage": True}
         stream = client.chat.completions.create(**create_kwargs)
@@ -873,28 +937,30 @@ def _stream_anthropic(
     web_search_enabled=False,
     code_interpreter=False,
     mcp_servers: list[str] | None = None,
+    reasoning_effort: str | None = None,
 ):
     client = _anthropic_client(cfg)
-    reasoning = cfg.get("reasoning", False)
+    effort = resolve_reasoning_effort(cfg, reasoning_effort)
+    reasoning = effort != "off"
     model = cfg["model"]
 
     use_native = reasoning and any(model.startswith(m) for m in _ANTHROPIC_NATIVE_THINKING)
 
     actual_system = system_prompt
     if not use_native and reasoning:
-        actual_system = (
-            (system_prompt + _cot_addendum()).strip() if system_prompt else _cot_addendum().strip()
-        )
+        cot = _cot_addendum(effort)
+        actual_system = (system_prompt + cot).strip() if system_prompt else cot.strip()
 
+    budget = _ANTHROPIC_THINKING_BUDGETS.get(effort, 10000)
     kwargs: dict = {
         "model": model,
-        "max_tokens": 16000 if use_native else 8096,
+        "max_tokens": (budget + 8096) if use_native else 8096,
         "messages": _to_anthropic_messages(messages),
     }
     if actual_system:
         kwargs["system"] = actual_system
     if use_native:
-        kwargs["thinking"] = {"type": "enabled", "budget_tokens": 10000}
+        kwargs["thinking"] = {"type": "enabled", "budget_tokens": budget}
 
     tools = _tool_specs(web_search_enabled, code_interpreter, mcp_servers)
     if tools:

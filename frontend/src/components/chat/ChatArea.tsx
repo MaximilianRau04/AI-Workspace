@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import MessagePair from "./MessagePair";
-import type { ChatPair, StreamError } from "../../types";
+import type { ChatPair, StreamError, VersionInfo } from "../../types";
 
 function ChatSkeleton() {
   return (
@@ -42,6 +42,9 @@ interface ChatAreaProps {
   errorMessages: StreamError[];
   onSpeak: (id: number, text: string) => void;
   speakingId: number | null;
+  versionInfo?: Record<string, VersionInfo>;
+  onSwitchVersion?: (pairIndex: number, versionIndex: number) => void;
+  onQuote?: (text: string) => void;
   onFork?: (pairIndex: number) => void;
   onPreviewArtifact: (code: string, language: string) => void;
 }
@@ -54,6 +57,9 @@ export default function ChatArea({
   errorMessages,
   onSpeak,
   speakingId,
+  versionInfo,
+  onSwitchVersion,
+  onQuote,
   onFork,
   onPreviewArtifact,
 }: ChatAreaProps) {
@@ -122,6 +128,10 @@ export default function ChatArea({
                 thinkingElapsed={pair.thinkingElapsed}
                 searchQuery={pair.searchQuery}
                 codeResults={pair.codeResults}
+                sources={pair.sources}
+                versionInfo={versionInfo?.[String(pair.pairIndex)]}
+                onSwitchVersion={onSwitchVersion}
+                onQuote={onQuote}
                 onRetry={onRetry}
                 onEdit={onEdit}
                 onSpeak={onSpeak}

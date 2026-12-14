@@ -1,6 +1,6 @@
 import os
 import re
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -77,6 +77,7 @@ class ModelConfigBody(BaseModel):
     api_key: Optional[str] = None
     base_url: Optional[str] = None
     reasoning: Optional[bool] = None
+    reasoning_effort: Optional[Literal["off", "low", "medium", "high"]] = None
 
 
 class PresetsBody(BaseModel):
@@ -118,6 +119,7 @@ async def get_config(current_user: dict = Depends(login_required)):
             "api_key": model_cfg.get("api_key", "") if current_user["is_admin"] else "",
             "base_url": model_cfg.get("base_url", ""),
             "reasoning": model_cfg.get("reasoning", False),
+            "reasoning_effort": llm.resolve_reasoning_effort(model_cfg),
             "presets": model_cfg.get("presets", [])
             if current_user["is_admin"]
             else [
@@ -141,15 +143,27 @@ async def set_config(body: ConfigBody, current_user: dict = Depends(admin_requir
 @router.post("/config/model")
 async def set_model_config(body: ModelConfigBody, current_user: dict = Depends(admin_required)):
     cfg = llm.load_config()
+    if body.reasoning_effort is not None:
+        effort = body.reasoning_effort
+        reasoning = effort != "off"
+    elif body.reasoning is not None:
+        reasoning = body.reasoning
+        effort = (
+            cfg.get("reasoning_effort", "medium")
+            if reasoning and cfg.get("reasoning_effort") in ("low", "medium", "high")
+            else ("medium" if reasoning else "off")
+        )
+    else:
+        effort = llm.resolve_reasoning_effort(cfg)
+        reasoning = effort != "off"
     cfg.update(
         {
             "provider": body.provider if body.provider is not None else cfg["provider"],
             "model": body.model if body.model is not None else cfg["model"],
             "api_key": body.api_key if body.api_key is not None else cfg.get("api_key", ""),
             "base_url": body.base_url if body.base_url is not None else cfg.get("base_url", ""),
-            "reasoning": body.reasoning
-            if body.reasoning is not None
-            else cfg.get("reasoning", False),
+            "reasoning": reasoning,
+            "reasoning_effort": effort,
         }
     )
     llm.save_config(cfg)

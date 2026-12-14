@@ -40,12 +40,15 @@ def _migrate_columns() -> None:
         ("users", "avatar", "TEXT DEFAULT ''"),
         ("users", "is_admin", "INTEGER DEFAULT 0"),
         ("sessions", "pinned", "INTEGER DEFAULT 0"),
+        ("sessions", "archived", "INTEGER DEFAULT 0"),
+        ("sessions", "versions", "TEXT DEFAULT '{}'"),
         ("sessions", "folder_id", "TEXT"),
         ("sessions", "prompt_id", "TEXT"),
         ("sessions", "share_token", "TEXT"),
         ("documents", "folder_id", "TEXT"),
         ("messages", "images", "TEXT DEFAULT '[]'"),
         ("messages", "tool_calls", "TEXT DEFAULT '[]'"),
+        ("messages", "sources", "TEXT DEFAULT '[]'"),
     ]
     with engine.connect() as conn:
         for table, col, col_def in migrations:

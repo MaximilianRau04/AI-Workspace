@@ -3,7 +3,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import { useApp } from "../context/AppContext";
 import { useStream } from "../hooks/useStream";
 import { useVoice } from "../hooks/useVoice";
-import { getChat, createChat, forkChat } from "../api/chats";
+import { getChat, createChat, forkChat, switchChatVersion } from "../api/chats";
 import { uploadDoc, deleteDoc } from "../api/docs";
 import { getMcpServers } from "../api/mcp";
 import { getPrompts } from "../api/prompts";
@@ -16,11 +16,14 @@ import ArtifactPanel from "../components/chat/ArtifactPanel";
 import SettingsModal from "../components/settings/SettingsModal";
 import DocsModal from "../components/documents/DocsModal";
 import type {
+  ChatDetail,
   ChatPair,
   TokenUsage,
   StreamError,
   McpServer,
   Prompt,
+  ReasoningEffort,
+  VersionInfo,
 } from "../types";
 
 interface PendingImage {
@@ -80,6 +83,23 @@ export default function ChatPage() {
     text: string;
     key: number;
   } | null>(null);
+  const [quotedInsert, setQuotedInsert] = useState<{
+    text: string;
+    key: number;
+  } | null>(null);
+  const [versionInfo, setVersionInfo] = useState<Record<string, VersionInfo>>(
+    {},
+  );
+  const [reasoningEffort, setReasoningEffort] =
+    useState<ReasoningEffort | null>(() => {
+      const saved = localStorage.getItem("reasoningEffort");
+      return saved === "off" ||
+        saved === "low" ||
+        saved === "medium" ||
+        saved === "high"
+        ? saved
+        : null;
+    });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState("model");
   const [docsOpen, setDocsOpen] = useState(false);
@@ -167,42 +187,51 @@ export default function ChatPage() {
       loadedSessionRef.current = null;
       setCurrentSessionId(null);
       setPairs([]);
+      setVersionInfo({});
       pairCounterRef.current = 0;
       setSelectedPromptId(null);
       setActiveArtifact(null);
     }
   }, [sessionId, user]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  function applyChatDetail(data: ChatDetail): void {
+    setSelectedPromptId(data.prompt_id ?? null);
+    setVersionInfo(data.version_info ?? {});
+    const messages = data.messages || [];
+    const newPairs: ChatPair[] = [];
+    pairCounterRef.current = 0;
+    for (let i = 0; i < messages.length; i += 2) {
+      const userMsg = messages[i];
+      const botMsg = messages[i + 1];
+      newPairs.push({
+        pairIndex: pairCounterRef.current++,
+        userText: userMsg?.parts?.[0] || "",
+        attachedFile: null,
+        images: userMsg?.images || [],
+        botText: botMsg?.parts?.[0] || "",
+        isStreaming: false,
+        interrupted: false,
+        thinkingText: "",
+        thinkingStreaming: false,
+        thinkingElapsed: 0,
+        searchQuery: null,
+        codeResults: [],
+        sources: botMsg?.sources || [],
+      });
+    }
+    setPairs(newPairs);
+  }
+
   async function loadSession(id: string): Promise<void> {
     setLoading(true);
     stopSpeaking(); // pair indexes restart at 0 in every chat
     setPairs([]);
+    setVersionInfo({});
     pairCounterRef.current = 0;
     setActiveArtifact(null);
     try {
       const data = await getChat(id);
-      setSelectedPromptId(data.prompt_id ?? null);
-      const messages = data.messages || [];
-      const newPairs: ChatPair[] = [];
-      for (let i = 0; i < messages.length; i += 2) {
-        const userMsg = messages[i];
-        const botMsg = messages[i + 1];
-        newPairs.push({
-          pairIndex: pairCounterRef.current++,
-          userText: userMsg?.parts?.[0] || "",
-          attachedFile: null,
-          images: userMsg?.images || [],
-          botText: botMsg?.parts?.[0] || "",
-          isStreaming: false,
-          interrupted: false,
-          thinkingText: "",
-          thinkingStreaming: false,
-          thinkingElapsed: 0,
-          searchQuery: null,
-          codeResults: [],
-        });
-      }
-      setPairs(newPairs);
+      applyChatDetail(data);
     } catch (e) {
       // Deleted, foreign or temporary (gone after a reload) chat: back to home.
       console.error("Load session failed:", e);
@@ -282,6 +311,7 @@ export default function ChatPage() {
         thinkingElapsed: 0,
         searchQuery: null,
         codeResults: [],
+        sources: [],
       };
       setPairs((prev) => [
         ...prev.filter((p) => p.pairIndex < newPairIdx),
@@ -352,6 +382,16 @@ export default function ChatPage() {
               ),
             );
           },
+          onSources: (sources) => {
+            setPairs((prev) =>
+              prev.map((p) =>
+                p.pairIndex === newPairIdx ? { ...p, sources } : p,
+              ),
+            );
+          },
+          onVersions: (versions) => {
+            setVersionInfo(versions);
+          },
           onDone: (fullText) => {
             feedSpeech(newPairIdx, fullText, true);
             const elapsed = Math.round(
@@ -389,6 +429,7 @@ export default function ChatPage() {
         codeInterpreter,
         mcpServerIds,
         selectedPromptId,
+        reasoningEffort,
       );
 
       if (streamingPairRef.current === newPairIdx) {
@@ -401,6 +442,7 @@ export default function ChatPage() {
       pendingFile,
       pendingImages,
       selectedPromptId,
+      reasoningEffort,
       temporaryMode,
       autoRead,
       startSpeaking,
@@ -458,6 +500,34 @@ export default function ChatPage() {
     },
     [currentSessionId, isTemporary, refreshSessions, navigate],
   );
+
+  const handleSwitchVersion = useCallback(
+    async (pairIndex: number, versionIndex: number) => {
+      if (!currentSessionId || isStreaming) return;
+      try {
+        stopSpeaking();
+        const detail = await switchChatVersion(
+          currentSessionId,
+          pairIndex,
+          versionIndex,
+        );
+        applyChatDetail(detail);
+      } catch (e) {
+        setErrorMessages([
+          {
+            type: "error",
+            title: "Could not switch version",
+            detail: e instanceof Error ? e.message : "Unknown error",
+          },
+        ]);
+      }
+    },
+    [currentSessionId, isStreaming, stopSpeaking],
+  );
+
+  const handleQuote = useCallback((quotedText: string) => {
+    setQuotedInsert({ text: quotedText, key: Date.now() });
+  }, []);
 
   // ── Stop streaming ────────────────────────────────────────────────────────────
   function handleStop(): void {
@@ -519,6 +589,7 @@ export default function ChatPage() {
     stopSpeaking();
     setCurrentSessionId(null);
     setPairs([]);
+    setVersionInfo({});
     setErrorMessages([]);
     pairCounterRef.current = 0;
     setSelectedPromptId(null);
@@ -648,6 +719,11 @@ export default function ChatPage() {
               errorMessages={errorMessages}
               onSpeak={speak}
               speakingId={speakingId}
+              versionInfo={versionInfo}
+              onSwitchVersion={(pairIdx, verIdx) => {
+                void handleSwitchVersion(pairIdx, verIdx);
+              }}
+              onQuote={handleQuote}
               onFork={
                 !isTemporary && currentSessionId
                   ? (idx) => {
@@ -667,6 +743,7 @@ export default function ChatPage() {
             }}
             onStop={handleStop}
             restoredDraft={restoredDraft}
+            quotedInsert={quotedInsert}
             isStreaming={isStreaming}
             pendingFile={pendingFile}
             onRemoveFile={() => {
@@ -709,6 +786,12 @@ export default function ChatPage() {
                 localStorage.setItem("codeInterpreter", String(next));
                 return next;
               });
+            }}
+            reasoningEffort={reasoningEffort}
+            onSelectReasoningEffort={(effort) => {
+              setReasoningEffort(effort);
+              if (effort) localStorage.setItem("reasoningEffort", effort);
+              else localStorage.removeItem("reasoningEffort");
             }}
             mcpServers={mcpServers}
             enabledMcpServerIds={mcpServerIds}

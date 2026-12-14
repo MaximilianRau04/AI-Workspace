@@ -1,6 +1,14 @@
 import { useRef, useCallback } from "react";
 import { streamMessage } from "../api/chats";
-import type { CodeResult, TokenUsage, StreamError, TitleEvent } from "../types";
+import type {
+  CodeResult,
+  TokenUsage,
+  StreamError,
+  TitleEvent,
+  SourceItem,
+  VersionInfo,
+  ReasoningEffort,
+} from "../types";
 
 interface StreamCallbacks {
   onChunk?: (char: string, fullText: string) => void;
@@ -8,6 +16,8 @@ interface StreamCallbacks {
   onSearching?: (query: string) => void;
   onExecuting?: (info: { language: string; code: string }) => void;
   onCodeResult?: (result: CodeResult) => void;
+  onSources?: (sources: SourceItem[]) => void;
+  onVersions?: (versions: Record<string, VersionInfo>) => void;
   onDone?: (fullText: string) => void;
   onTitle?: (id: string, title: string) => void;
   onUsage?: (payload: TokenUsage) => void;
@@ -42,6 +52,7 @@ export function useStream(): {
     codeInterpreter?: boolean,
     mcpServers?: string[],
     promptId?: string | null,
+    reasoningEffort?: ReasoningEffort | null,
   ) => Promise<void>;
   abort: () => void;
 } {
@@ -66,6 +77,7 @@ export function useStream(): {
       codeInterpreter: boolean = false,
       mcpServers: string[] = [],
       promptId: string | null = null,
+      reasoningEffort: ReasoningEffort | null = null,
     ): Promise<void> => {
       const {
         onChunk,
@@ -73,6 +85,8 @@ export function useStream(): {
         onSearching,
         onExecuting,
         onCodeResult,
+        onSources,
+        onVersions,
         onDone,
         onTitle,
         onUsage,
@@ -103,6 +117,7 @@ export function useStream(): {
           codeInterpreter,
           mcpServers,
           promptId,
+          reasoningEffort,
         );
 
         if (!res.ok) {
@@ -188,6 +203,16 @@ export function useStream(): {
             }
             if (eventType === "code_result") {
               onCodeResult?.(payload as import("../types").CodeResult);
+              eventType = "message";
+              continue;
+            }
+            if (eventType === "sources") {
+              onSources?.(payload as SourceItem[]);
+              eventType = "message";
+              continue;
+            }
+            if (eventType === "versions") {
+              onVersions?.(payload as Record<string, VersionInfo>);
               eventType = "message";
               continue;
             }

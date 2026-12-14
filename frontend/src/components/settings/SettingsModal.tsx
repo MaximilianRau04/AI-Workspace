@@ -18,7 +18,7 @@ import PromptsTab from "./PromptsTab";
 import { inputCls, labelCls } from "./styles";
 import UsageTab from "./UsageTab";
 import { useApp } from "../../context/AppContext";
-import type { Preset, TtsVoice } from "../../types";
+import type { Preset, ReasoningEffort, TtsVoice } from "../../types";
 
 function resizeImageToDataUrl(file: File, size: number): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -122,7 +122,8 @@ export default function SettingsModal({
   const [modelName, setModelName] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
-  const [reasoning, setReasoning] = useState(false);
+  const [reasoningEffort, setReasoningEffort] =
+    useState<ReasoningEffort>("off");
   const [sttBackend, setSttBackend] = useState("google");
   const [streamDelay, setStreamDelay] = useState<string>(
     () => localStorage.getItem("streamDelay") ?? "8",
@@ -164,7 +165,9 @@ export default function SettingsModal({
       setModelName(m.model || "");
       setApiKey("");
       setBaseUrl(m.base_url || "");
-      setReasoning(m.reasoning || false);
+      setReasoningEffort(
+        m.reasoning_effort ?? (m.reasoning ? "medium" : "off"),
+      );
       setSuggestions(MODEL_LISTS[m.provider || "gemini"] || []);
       setSttBackend(data.stt_backend || "google");
       setDisplayName(data.display_name || "");
@@ -269,7 +272,8 @@ export default function SettingsModal({
       model: modelName.trim(),
       api_key: resolvedApiKey,
       base_url: baseUrl.trim(),
-      reasoning,
+      reasoning: reasoningEffort !== "off",
+      reasoning_effort: reasoningEffort,
     };
 
     await saveModel(entry);
@@ -575,21 +579,34 @@ export default function SettingsModal({
                   </div>
                 )}
 
-                <div className="flex flex-row items-center justify-between gap-3">
-                  <label className={`${labelCls} flex-1`}>
-                    Reasoning{" "}
-                    <span className="font-normal text-[#555] text-[0.75rem]">
-                      (extended thinking for claude-3-7-sonnet &amp; gemini-2.5;
-                      tag-parsing for deepseek-r1/qwq; chain-of-thought for all
-                      others)
-                    </span>
-                  </label>
-                  <input
-                    type="checkbox"
-                    checked={reasoning}
-                    onChange={(e) => setReasoning(e.target.checked)}
-                    className="w-4 h-4 flex-shrink-0 accent-accent cursor-pointer"
-                  />
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <label className={labelCls}>
+                      Reasoning effort{" "}
+                      <span className="font-normal text-[#555] text-[0.75rem]">
+                        (thinking budget for Claude &amp; Gemini 2.5, effort for
+                        OpenAI o-series/GPT-5, CoT for others)
+                      </span>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1 bg-bg-base border border-border rounded-lg p-1">
+                    {(["off", "low", "medium", "high"] as const).map(
+                      (level) => (
+                        <button
+                          key={level}
+                          type="button"
+                          onClick={() => setReasoningEffort(level)}
+                          className={`py-[0.4rem] rounded-[0.4rem] text-[0.8rem] font-medium capitalize border-none cursor-pointer transition-colors ${
+                            reasoningEffort === level
+                              ? "bg-accent text-white"
+                              : "bg-transparent text-txt-dim hover:text-txt-primary hover:bg-bg-hover"
+                          }`}
+                        >
+                          {level}
+                        </button>
+                      ),
+                    )}
+                  </div>
                 </div>
               </div>
             )}

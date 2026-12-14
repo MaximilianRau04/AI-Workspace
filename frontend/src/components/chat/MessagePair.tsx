@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { renderMarkdown, decorateCodeBlocks } from "../../utils/markdown";
-import type { CodeResult } from "../../types";
+import type { CodeResult, SourceItem, VersionInfo } from "../../types";
 
 // ── Attachment chip inside user message ──────────────────────────────────────
 interface AttachmentChipProps {
@@ -358,6 +358,95 @@ function CodeResultBlock({ result }: CodeResultBlockProps) {
   );
 }
 
+// ── Sources / Citations bar ───────────────────────────────────────────────────
+function formatHost(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
+function SourcesBar({ sources }: { sources: SourceItem[] }) {
+  const [expanded, setExpanded] = useState(false);
+  if (!sources.length) return null;
+
+  return (
+    <div className="mt-2">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="inline-flex items-center gap-[0.35rem] bg-bg-surface hover:bg-bg-hover border border-border rounded-full px-[0.65rem] py-[0.2rem] text-[0.74rem] text-txt-muted hover:text-txt-primary cursor-pointer transition-colors"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          width="12"
+          height="12"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+        </svg>
+        <span>
+          {sources.length} {sources.length === 1 ? "source" : "sources"}
+        </span>
+        <span className="text-[0.62rem] opacity-70">
+          {expanded ? "▲" : "▼"}
+        </span>
+      </button>
+
+      {expanded && (
+        <div className="mt-2 flex flex-wrap gap-[0.4rem]">
+          {sources.map((src, i) => {
+            const safeUrl =
+              src.url && /^https?:\/\//i.test(src.url) ? src.url : null;
+            const badgeText =
+              src.type === "web" && safeUrl
+                ? formatHost(safeUrl)
+                : src.type === "doc"
+                  ? src.scope === "folder"
+                    ? "Folder doc"
+                    : "Doc"
+                  : "Tool";
+            const content = (
+              <>
+                <span className="text-[0.65rem] uppercase tracking-[0.04em] text-txt-dim flex-shrink-0">
+                  {badgeText}
+                </span>
+                <span className="text-[0.78rem] text-txt-primary truncate max-w-[220px]">
+                  {src.title}
+                </span>
+              </>
+            );
+            const cls =
+              "inline-flex items-center gap-[0.4rem] bg-bg-surface border border-border rounded-lg px-[0.6rem] py-[0.3rem] text-left transition-colors max-w-full no-underline";
+            return safeUrl ? (
+              <a
+                key={i}
+                href={safeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={src.snippet || src.url}
+                className={`${cls} hover:border-accent/50 hover:bg-bg-hover`}
+              >
+                {content}
+              </a>
+            ) : (
+              <span key={i} title={src.snippet || src.title} className={cls}>
+                {content}
+              </span>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Bot bubble with markdown ──────────────────────────────────────────────────
 interface BotBubbleProps {
   text: string;
@@ -444,6 +533,10 @@ interface MessagePairProps {
   thinkingElapsed: number;
   searchQuery: string | null;
   codeResults: CodeResult[];
+  sources: SourceItem[];
+  versionInfo?: VersionInfo;
+  onSwitchVersion?: (pairIndex: number, versionIndex: number) => void;
+  onQuote?: (text: string) => void;
   onRetry: (
     pairIndex: number,
     text: string,
@@ -475,6 +568,10 @@ export default function MessagePair({
   thinkingElapsed,
   searchQuery,
   codeResults,
+  sources,
+  versionInfo,
+  onSwitchVersion,
+  onQuote,
   onRetry,
   onEdit,
   onSpeak,
@@ -483,6 +580,51 @@ export default function MessagePair({
   onPreviewArtifact,
 }: MessagePairProps) {
   const [editing, setEditing] = useState(false);
+  const [quotePopup, setQuotePopup] = useState<{
+    text: string;
+    left: number;
+    top: number;
+  } | null>(null);
+  const botAreaRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!quotePopup) return;
+    function dismiss(e: MouseEvent) {
+      if ((e.target as HTMLElement | null)?.closest("[data-quote-popup]"))
+        return;
+      setQuotePopup(null);
+    }
+    document.addEventListener("mousedown", dismiss);
+    return () => document.removeEventListener("mousedown", dismiss);
+  }, [quotePopup]);
+
+  function handleBotMouseUp() {
+    if (!onQuote || isStreaming || !botAreaRef.current) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) {
+      setQuotePopup(null);
+      return;
+    }
+    const selectedText = sel.toString().trim();
+    if (!selectedText) {
+      setQuotePopup(null);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    if (!botAreaRef.current.contains(range.commonAncestorContainer)) {
+      setQuotePopup(null);
+      return;
+    }
+    const rect = range.getBoundingClientRect();
+    setQuotePopup({
+      text: selectedText,
+      left: Math.max(
+        80,
+        Math.min(window.innerWidth - 80, rect.left + rect.width / 2),
+      ),
+      top: Math.max(12, rect.top - 38),
+    });
+  }
 
   function handleRetry() {
     onRetry(pairIndex, userText, images, attachedFile);
@@ -540,7 +682,34 @@ export default function MessagePair({
 
       {/* Bot message */}
       {(botText !== undefined || isStreaming) && (
-        <div className="group w-full max-w-[760px]">
+        <div
+          ref={botAreaRef}
+          onMouseUp={handleBotMouseUp}
+          className="group w-full max-w-[760px]"
+        >
+          {quotePopup && onQuote && (
+            <button
+              type="button"
+              data-quote-popup
+              onMouseDown={(e) => {
+                e.preventDefault();
+                onQuote(quotePopup.text);
+                window.getSelection()?.removeAllRanges();
+                setQuotePopup(null);
+              }}
+              style={{
+                position: "fixed",
+                left: quotePopup.left,
+                top: quotePopup.top,
+                transform: "translateX(-50%)",
+                zIndex: 150,
+              }}
+              className="flex items-center gap-[0.35rem] bg-bg-surface border border-border hover:border-accent/50 text-txt-primary text-[0.78rem] font-medium px-3 py-[0.35rem] rounded-full shadow-[0_6px_24px_rgba(0,0,0,0.3)] cursor-pointer transition-colors"
+            >
+              <span className="text-accent leading-none text-[0.95rem]">❝</span>
+              Ask about this
+            </button>
+          )}
           {isStreaming && searchQuery && !botText ? (
             <span className="thinking-dots text-[#888] text-[0.88rem]">
               Searching for &ldquo;{searchQuery}&rdquo;<span>.</span>
@@ -564,6 +733,7 @@ export default function MessagePair({
               onPreviewArtifact={onPreviewArtifact}
             />
           )}
+          {sources.length > 0 && <SourcesBar sources={sources} />}
           {!isStreaming && interrupted && (
             <div className="mt-2 mb-1">
               <span className="inline-flex items-center gap-1 text-[0.72rem] text-[#888] bg-[#1e1e1e] border border-[#2e2e2e] rounded-full px-[0.55rem] py-[0.2rem]">
@@ -573,7 +743,7 @@ export default function MessagePair({
           )}
           {!isStreaming && botText && (
             <div
-              className={`flex flex-row gap-[0.15rem] transition-opacity mt-[0.25rem] ${speaking ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
+              className={`flex flex-row items-center gap-[0.15rem] transition-opacity mt-[0.25rem] ${speaking || (versionInfo && versionInfo.total > 1) ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
             >
               <ActionBtn
                 icon={<CopyIcon />}
@@ -599,6 +769,37 @@ export default function MessagePair({
                   title="Branch into new chat"
                   onClick={() => onFork(pairIndex)}
                 />
+              )}
+              {versionInfo && versionInfo.total > 1 && onSwitchVersion && (
+                <div className="inline-flex items-center gap-[0.15rem] ml-1 text-[0.75rem] text-txt-dim select-none tabular-nums">
+                  <button
+                    type="button"
+                    disabled={versionInfo.index <= 0}
+                    onClick={() =>
+                      onSwitchVersion(pairIndex, versionInfo.index - 1)
+                    }
+                    title="Previous version"
+                    aria-label="Previous version"
+                    className="bg-transparent border-none text-txt-dim hover:text-txt-primary hover:bg-bg-hover disabled:opacity-30 disabled:cursor-default cursor-pointer rounded px-[0.35rem] py-[0.15rem] leading-none"
+                  >
+                    ‹
+                  </button>
+                  <span className="px-[0.15rem]">
+                    {versionInfo.index + 1} / {versionInfo.total}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={versionInfo.index >= versionInfo.total - 1}
+                    onClick={() =>
+                      onSwitchVersion(pairIndex, versionInfo.index + 1)
+                    }
+                    title="Next version"
+                    aria-label="Next version"
+                    className="bg-transparent border-none text-txt-dim hover:text-txt-primary hover:bg-bg-hover disabled:opacity-30 disabled:cursor-default cursor-pointer rounded px-[0.35rem] py-[0.15rem] leading-none"
+                  >
+                    ›
+                  </button>
+                </div>
               )}
             </div>
           )}

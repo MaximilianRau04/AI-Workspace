@@ -22,6 +22,7 @@ export async function saveModel(entry: {
   api_key: string;
   base_url: string;
   reasoning: boolean;
+  reasoning_effort?: "off" | "low" | "medium" | "high";
 }): Promise<Record<string, unknown>> {
   const res = await fetch("/config/model", {
     method: "POST",

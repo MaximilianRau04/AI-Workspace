@@ -14,6 +14,8 @@ class ChatSession(Base):
     title: Mapped[str] = mapped_column(String, default="")
     summary: Mapped[str] = mapped_column(Text, default="")
     pinned: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    archived: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    versions: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
     folder_id: Mapped[str | None] = mapped_column(
         ForeignKey("folders.id", ondelete="SET NULL"), nullable=True
     )
@@ -45,6 +47,7 @@ class Message(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     images: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
     tool_calls: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
+    sources: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
     position: Mapped[int] = mapped_column(Integer, nullable=False)
 
     session: Mapped[ChatSession] = relationship(back_populates="messages")

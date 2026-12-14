@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import type { McpServer, Prompt } from "../../types";
+import type { McpServer, Prompt, ReasoningEffort } from "../../types";
 
 interface ToolsMenuProps {
   webSearch: boolean;
   onToggleWebSearch: () => void;
   codeInterpreter: boolean;
   onToggleCodeInterpreter: () => void;
+  reasoningEffort: ReasoningEffort | null;
+  onSelectReasoningEffort: (effort: ReasoningEffort | null) => void;
   mcpServers: McpServer[];
   enabledMcpServerIds: string[];
   onToggleMcpServer: (id: string) => void;
@@ -137,6 +139,24 @@ function ChevronIcon({ expanded }: { expanded: boolean }) {
   );
 }
 
+function BrainIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 1.98-3A2.5 2.5 0 0 1 9.5 2Z" />
+      <path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 14.5 2Z" />
+    </svg>
+  );
+}
+
 const itemCls =
   "w-full flex items-center gap-[0.6rem] px-3 py-[0.5rem] text-[0.85rem] text-txt-primary bg-transparent border-none cursor-pointer hover:bg-bg-muted transition-colors text-left";
 
@@ -145,6 +165,8 @@ export default function ToolsMenu({
   onToggleWebSearch,
   codeInterpreter,
   onToggleCodeInterpreter,
+  reasoningEffort,
+  onSelectReasoningEffort,
   mcpServers,
   enabledMcpServerIds,
   onToggleMcpServer,
@@ -155,6 +177,7 @@ export default function ToolsMenu({
   const [open, setOpen] = useState(false);
   const [mcpExpanded, setMcpExpanded] = useState(false);
   const [promptExpanded, setPromptExpanded] = useState(false);
+  const [reasoningExpanded, setReasoningExpanded] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -164,6 +187,7 @@ export default function ToolsMenu({
         setOpen(false);
         setMcpExpanded(false);
         setPromptExpanded(false);
+        setReasoningExpanded(false);
       }
     }
     document.addEventListener("mousedown", handleClickOutside);
@@ -175,6 +199,7 @@ export default function ToolsMenu({
   const anyActive =
     webSearch ||
     codeInterpreter ||
+    reasoningEffort !== null ||
     enabledMcpServerIds.length > 0 ||
     !!selectedPromptId;
 
@@ -209,6 +234,45 @@ export default function ToolsMenu({
             <span className="flex-1">Code interpreter</span>
             {codeInterpreter && <CheckIcon />}
           </button>
+
+          <button
+            type="button"
+            onClick={() => setReasoningExpanded((v) => !v)}
+            className={itemCls}
+          >
+            <BrainIcon />
+            <span className="flex-1">Reasoning</span>
+            {reasoningEffort && (
+              <span className="text-[0.7rem] text-txt-dim capitalize">
+                {reasoningEffort}
+              </span>
+            )}
+            <ChevronIcon expanded={reasoningExpanded} />
+          </button>
+
+          {reasoningExpanded && (
+            <div className="border-t border-border pt-1 pb-[0.15rem]">
+              {(
+                [
+                  { value: null, label: "Model default" },
+                  { value: "off", label: "Off" },
+                  { value: "low", label: "Low" },
+                  { value: "medium", label: "Medium" },
+                  { value: "high", label: "High" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.label}
+                  type="button"
+                  onClick={() => onSelectReasoningEffort(opt.value)}
+                  className={`${itemCls} pl-8`}
+                >
+                  <span className="flex-1">{opt.label}</span>
+                  {reasoningEffort === opt.value && <CheckIcon />}
+                </button>
+              ))}
+            </div>
+          )}
 
           <button
             type="button"

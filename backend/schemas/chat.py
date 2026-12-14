@@ -7,6 +7,8 @@ class MessageSchema(BaseModel):
     images: list[str] = []
     # [{"name", "args", "result"}] for the tools the model called while writing this reply
     tool_calls: list[dict] = []
+    # [{"type": "web"|"doc"|"tool", "title", ...}] shown as persistent citations under the reply
+    sources: list[dict] = []
 
 
 class SessionListItem(BaseModel):
@@ -15,6 +17,7 @@ class SessionListItem(BaseModel):
     title: str
     updated_at: str
     pinned: bool = False
+    archived: bool = False
     folder_id: str | None = None
     shared: bool = False
 
@@ -25,6 +28,8 @@ class ChatSessionSchema(BaseModel):
     title: str = ""
     summary: str = ""
     messages: list[MessageSchema] = []
+    # Keyed by str(pair_index) -> {"active": int, "variants": [[msg_dict, ...], ...]}
+    versions: dict[str, dict] = {}
     prompt_id: str | None = None
     # Lives only in memory: never saved, never titled, never read from or written to memory.
     temporary: bool = False

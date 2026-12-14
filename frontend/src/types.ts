@@ -4,10 +4,27 @@ export interface User {
   is_admin?: boolean;
 }
 
+export type ReasoningEffort = "off" | "low" | "medium" | "high";
+
+export interface SourceItem {
+  type: "web" | "doc" | "tool";
+  title: string;
+  url?: string;
+  snippet?: string;
+  scope?: "global" | "folder";
+  name?: string;
+}
+
+export interface VersionInfo {
+  index: number;
+  total: number;
+}
+
 export interface MessagePart {
   role: "user" | "model";
   parts: string[];
   images?: string[];
+  sources?: SourceItem[];
 }
 
 export interface Folder {
@@ -23,6 +40,7 @@ export interface Session {
   pinned: boolean;
   folder_id: string | null;
   shared?: boolean;
+  archived?: boolean;
 }
 
 export interface ChatSearchResult extends Session {
@@ -41,6 +59,7 @@ export interface ChatDetail {
   title: string;
   messages: MessagePart[];
   prompt_id: string | null;
+  version_info?: Record<string, VersionInfo>;
 }
 
 export interface Prompt {
@@ -56,6 +75,7 @@ export interface ModelConfig {
   api_key: string;
   base_url: string;
   reasoning: boolean;
+  reasoning_effort?: ReasoningEffort;
   presets: Preset[];
 }
 
@@ -66,6 +86,7 @@ export interface Preset {
   api_key: string;
   base_url: string;
   reasoning: boolean;
+  reasoning_effort?: ReasoningEffort;
 }
 
 export interface Config {
@@ -183,4 +204,5 @@ export interface ChatPair {
   thinkingElapsed: number;
   searchQuery: string | null;
   codeResults: CodeResult[];
+  sources: SourceItem[];
 }
