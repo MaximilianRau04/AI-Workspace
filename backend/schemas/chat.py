@@ -5,10 +5,14 @@ class MessageSchema(BaseModel):
     role: str
     parts: list[str]
     images: list[str] = []
+    # [{"name", "content"}] inline code/data files attached to a user message
+    attachments: list[dict] = []
     # [{"name", "args", "result"}] for the tools the model called while writing this reply
     tool_calls: list[dict] = []
     # [{"type": "web"|"doc"|"tool", "title", ...}] shown as persistent citations under the reply
     sources: list[dict] = []
+    # Model name that generated this assistant reply (empty for user messages / legacy rows)
+    model: str = ""
 
 
 class SessionListItem(BaseModel):

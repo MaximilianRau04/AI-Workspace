@@ -1,10 +1,10 @@
 import json
 import re
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import iterate_in_threadpool
@@ -28,19 +28,46 @@ router = APIRouter(tags=["chats"])
 
 
 MAX_IMAGES_PER_MESSAGE = 6
+MAX_TEXT_FILES_PER_MESSAGE = 5
+MAX_TEXT_FILE_CHARS = 100_000
 ALLOWED_IMAGE_MIME_RE = re.compile(r"^data:image/(png|jpe?g|gif|webp);base64,")
+
+
+class TextAttachment(BaseModel):
+    name: str
+    content: str
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, v: str) -> str:
+        cleaned = v.strip().replace("\x00", "")
+        if not cleaned:
+            raise ValueError("Attachment filename required")
+        return cleaned[:200]
+
+    @field_validator("content")
+    @classmethod
+    def _validate_content(cls, v: str) -> str:
+        if len(v) > MAX_TEXT_FILE_CHARS:
+            raise ValueError(f"Attachment too large (max {MAX_TEXT_FILE_CHARS} characters)")
+        return v
 
 
 class ChatBody(BaseModel):
     message: str = ""
     attached_file: Optional[str] = None
     images: list[str] = []
+    text_files: list[TextAttachment] = []
     pair_index: Optional[int] = Field(None, ge=0)
     web_search: bool = False
     code_interpreter: bool = False
+    image_generation: bool = False
     mcp_servers: list[str] = []
     prompt_id: Optional[str] = None
     reasoning_effort: Optional[Literal["off", "low", "medium", "high"]] = None
+    temperature: Optional[float] = Field(None, ge=0.0, le=2.0)
+    top_p: Optional[float] = Field(None, gt=0.0, le=1.0)
+    max_tokens: Optional[int] = Field(None, ge=1, le=200000)
 
     @field_validator("images")
     @classmethod
@@ -51,6 +78,43 @@ class ChatBody(BaseModel):
             if not ALLOWED_IMAGE_MIME_RE.match(data_url):
                 raise ValueError("Invalid image data URL")
         return v
+
+    @field_validator("text_files")
+    @classmethod
+    def _validate_text_files(cls, v: list[TextAttachment]) -> list[TextAttachment]:
+        if len(v) > MAX_TEXT_FILES_PER_MESSAGE:
+            raise ValueError(f"Too many attached files (max {MAX_TEXT_FILES_PER_MESSAGE})")
+        return v
+
+
+class ContinueBody(BaseModel):
+    partial_reply: str = ""
+    user_message: str = ""
+    web_search: bool = False
+    code_interpreter: bool = False
+    image_generation: bool = False
+    mcp_servers: list[str] = []
+    prompt_id: Optional[str] = None
+    reasoning_effort: Optional[Literal["off", "low", "medium", "high"]] = None
+    temperature: Optional[float] = Field(None, ge=0.0, le=2.0)
+    top_p: Optional[float] = Field(None, gt=0.0, le=1.0)
+    max_tokens: Optional[int] = Field(None, ge=1, le=200000)
+
+
+class CompareBody(BaseModel):
+    message: str
+    preset_id: str = "__active__"
+    history: list[dict] = []
+    reasoning_effort: Optional[Literal["off", "low", "medium", "high"]] = None
+    temperature: Optional[float] = Field(None, ge=0.0, le=2.0)
+    top_p: Optional[float] = Field(None, gt=0.0, le=1.0)
+    max_tokens: Optional[int] = Field(None, ge=1, le=200000)
+
+
+class CompareSaveBody(BaseModel):
+    title: str = ""
+    messages: list[dict]
+    model: str = ""
 
 
 class RenameBody(BaseModel):
@@ -169,6 +233,123 @@ async def search_chats(
 ):
     results = chat_service.search_sessions(current_user["user_id"], q)
     return {"results": results}
+
+
+@router.post("/chats/import")
+async def import_chats(
+    payload: Any = Body(...),
+    current_user: dict = Depends(login_required),
+):
+    try:
+        ids = chat_service.import_sessions(current_user["user_id"], payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"imported": len(ids), "ids": ids}
+
+
+def _resolve_compare_preset(preset_id: str) -> dict:
+    base_cfg = llm.load_config()
+    if not preset_id or preset_id == "__active__":
+        return base_cfg
+    for preset in base_cfg.get("presets") or []:
+        if isinstance(preset, dict) and preset.get("id") == preset_id:
+            return {**base_cfg, **preset}
+    raise HTTPException(status_code=404, detail="Model preset not found")
+
+
+@router.post("/chats/compare")
+async def compare_chat(
+    body: CompareBody,
+    current_user: dict = Depends(login_required),
+):
+    """Stream one model's reply for side-by-side comparison without changing the active model."""
+    user_id = current_user["user_id"]
+    prompt = body.message.strip()
+    if not prompt:
+        raise HTTPException(status_code=400, detail="Empty message")
+    target_cfg = _resolve_compare_preset(body.preset_id)
+    model_name = target_cfg.get("model", "")
+
+    hist: list[MessageSchema] = []
+    for m in body.history:
+        if not isinstance(m, dict):
+            continue
+        role = "model" if m.get("role") in ("assistant", "model") else "user"
+        content = m.get("content")
+        if isinstance(content, str) and content.strip():
+            hist.append(MessageSchema(role=role, parts=[content]))
+
+    messages = chat_service.build_chat_messages(hist, "", prompt)
+
+    from routes.config import load_system_prompt
+
+    system_prompt = load_system_prompt()
+
+    def sync_compare():
+        yield f"event: meta\ndata: {json.dumps({'model': model_name, 'provider': target_cfg.get('provider', '')})}\n\n"
+        usage_data: dict | None = None
+        stream_kwargs: dict = {"config_override": target_cfg}
+        if body.reasoning_effort is not None:
+            stream_kwargs["reasoning_effort"] = body.reasoning_effort
+        if body.temperature is not None:
+            stream_kwargs["temperature"] = body.temperature
+        if body.top_p is not None:
+            stream_kwargs["top_p"] = body.top_p
+        if body.max_tokens is not None:
+            stream_kwargs["max_tokens"] = body.max_tokens
+        try:
+            for item in llm.stream_chat(messages, system_prompt, **stream_kwargs):
+                if isinstance(item, dict) and "usage" in item:
+                    usage_data = item["usage"]
+                    yield f"event: usage\ndata: {json.dumps(item['usage'])}\n\n"
+                elif isinstance(item, dict) and "thinking" in item:
+                    yield f"event: thinking\ndata: {json.dumps(item['thinking'])}\n\n"
+                elif isinstance(item, str):
+                    yield f"data: {json.dumps(item)}\n\n"
+        except Exception as e:
+            yield f"event: error\ndata: {json.dumps(_parse_error(e))}\n\n"
+            yield 'data: "[DONE]"\n\n'
+            return
+        if usage_data:
+            _record_usage(user_id, None, True, target_cfg, usage_data)
+        yield 'data: "[DONE]"\n\n'
+
+    return StreamingResponse(
+        iterate_in_threadpool(sync_compare()),
+        media_type="text/event-stream",
+    )
+
+
+@router.post("/chats/compare/save")
+async def save_compare_chat(
+    body: CompareSaveBody,
+    current_user: dict = Depends(login_required),
+):
+    """Promote one column of a side-by-side comparison into a regular saved chat."""
+    user_id = current_user["user_id"]
+    msgs: list[MessageSchema] = []
+    for m in body.messages:
+        if not isinstance(m, dict):
+            continue
+        role = "model" if m.get("role") in ("assistant", "model") else "user"
+        content = m.get("content")
+        if isinstance(content, str) and content.strip():
+            msgs.append(
+                MessageSchema(
+                    role=role,
+                    parts=[content],
+                    model=body.model if role == "model" else "",
+                )
+            )
+    if not msgs:
+        raise HTTPException(status_code=400, detail="No messages to save")
+    sess = chat_service.create_session(user_id)
+    first_user = next((m.parts[0] for m in msgs if m.role == "user"), "Compared chat")
+    sess.title = (body.title.strip() or first_user.splitlines()[0].strip())[:60]
+    sess.messages = msgs
+    chat_service.save_session(sess, user_id)
+    state.set_state(user_id, {"current_session": sess})
+    return {"id": sess.id, "title": sess.title}
 
 
 @router.get("/chats/{chat_id}")
@@ -488,7 +669,15 @@ async def send_message(
         full_reply = ""
         usage_data: dict | None = None
         tool_traces: list[dict] = []
+        reply_images: list[str] = []
         sources: list[dict] = []
+        model_cfg = llm.load_config()
+        model_name = model_cfg.get("model", "")
+        if model_name:
+            yield f"event: meta\ndata: {json.dumps({'model': model_name})}\n\n"
+
+        attachments_list = [a.model_dump() for a in body.text_files]
+        attachments_block = chat_service.format_attachments(attachments_list)
 
         context = rag.retrieve(user_message, user_id, filename=body.attached_file)
         folder_context = (
@@ -505,38 +694,13 @@ async def send_message(
         if sources:
             yield f"event: sources\ndata: {json.dumps(sources)}\n\n"
 
-        combined = "\n\n".join(filter(None, [folder_context, context]))
+        combined = "\n\n".join(filter(None, [folder_context, context, attachments_block]))
         augmented = f"{combined}\n\nUser: {user_message}" if combined else user_message
         messages = chat_service.build_chat_messages(
             sess.messages, sess.summary, augmented, body.images
         )
 
-        from routes.config import get_user_data, load_system_prompt
-
-        system_prompt = load_system_prompt()
-        if sess.prompt_id:
-            from models.prompt import Prompt
-
-            with get_session() as db:
-                prompt_row = (
-                    db.query(Prompt)
-                    .filter(Prompt.id == sess.prompt_id, Prompt.user_id == user_id)
-                    .first()
-                )
-                if prompt_row:
-                    system_prompt = prompt_row.content
-
-        user_data = get_user_data(user_id)
-        extra_parts = []
-        if user_data["profile"]:
-            extra_parts.append(f"User profile:\n{user_data['profile']}")
-        if user_data["memory"] and not sess.temporary:
-            extra_parts.append(f"Things I've learned about this user:\n{user_data['memory']}")
-        if chat_service.has_tool_history(sess.messages):
-            extra_parts.append(chat_service.TOOL_HISTORY_NOTE)
-        if extra_parts:
-            suffix = "\n\n".join(extra_parts)
-            system_prompt = f"{system_prompt}\n\n---\n\n{suffix}" if system_prompt else suffix
+        system_prompt = _build_system_prompt(user_id, sess)
 
         try:
             stream_kwargs: dict = {
@@ -544,8 +708,16 @@ async def send_message(
                 "code_interpreter": body.code_interpreter,
                 "mcp_servers": body.mcp_servers,
             }
+            if body.image_generation:
+                stream_kwargs["image_generation"] = True
             if body.reasoning_effort is not None:
                 stream_kwargs["reasoning_effort"] = body.reasoning_effort
+            if body.temperature is not None:
+                stream_kwargs["temperature"] = body.temperature
+            if body.top_p is not None:
+                stream_kwargs["top_p"] = body.top_p
+            if body.max_tokens is not None:
+                stream_kwargs["max_tokens"] = body.max_tokens
             for item in llm.stream_chat(messages, system_prompt, **stream_kwargs):
                 if isinstance(item, dict) and "usage" in item:
                     usage_data = item["usage"]
@@ -558,6 +730,11 @@ async def send_message(
                     yield f"event: executing\ndata: {json.dumps(item['executing'])}\n\n"
                 elif isinstance(item, dict) and "code_result" in item:
                     yield f"event: code_result\ndata: {json.dumps(item['code_result'])}\n\n"
+                elif isinstance(item, dict) and "image" in item:
+                    data_url = item["image"].get("data_url")
+                    if isinstance(data_url, str) and data_url:
+                        reply_images.append(data_url)
+                        yield f"event: image\ndata: {json.dumps(item['image'])}\n\n"
                 elif isinstance(item, dict) and "sources" in item:
                     sources = chat_service.merge_sources(sources, item["sources"])
                     yield f"event: sources\ndata: {json.dumps(sources)}\n\n"
@@ -574,35 +751,29 @@ async def send_message(
             yield 'data: "[DONE]"\n\n'
             return
 
-        sess.messages.append(MessageSchema(role="user", parts=[user_message], images=body.images))
+        sess.messages.append(
+            MessageSchema(
+                role="user",
+                parts=[user_message],
+                images=body.images,
+                attachments=attachments_list,
+            )
+        )
         sess.messages.append(
             MessageSchema(
                 role="model",
                 parts=[full_reply],
+                images=reply_images,
                 tool_calls=tool_traces,
                 sources=sources,
+                model=model_name,
             )
         )
         if body.pair_index is not None:
             chat_service.record_branch_after_reply(sess, body.pair_index)
 
         if usage_data:
-            from models.usage import UsageRecord
-
-            model_cfg = llm.load_config()
-            with get_session() as db:
-                db.add(
-                    UsageRecord(
-                        user_id=user_id,
-                        session_id=None if sess.temporary else sess.id,
-                        provider=model_cfg.get("provider", ""),
-                        model=model_cfg.get("model", ""),
-                        prompt_tokens=usage_data.get("prompt", 0),
-                        reply_tokens=usage_data.get("reply", 0),
-                        total_tokens=usage_data.get("total", 0),
-                        created_at=datetime.utcnow().isoformat(),
-                    )
-                )
+            _record_usage(user_id, sess.id, sess.temporary, model_cfg, usage_data)
 
         if chat_service.needs_summarization(sess.messages):
             sess.messages, sess.summary = chat_service.summarize_messages(
@@ -645,5 +816,212 @@ async def send_message(
 
     return StreamingResponse(
         iterate_in_threadpool(sync_generate()),
+        media_type="text/event-stream",
+    )
+
+
+def _build_system_prompt(user_id: str, sess) -> str:
+    from routes.config import get_user_data, load_system_prompt
+
+    system_prompt = load_system_prompt()
+    if sess.prompt_id:
+        from models.prompt import Prompt
+
+        with get_session() as db:
+            prompt_row = (
+                db.query(Prompt)
+                .filter(Prompt.id == sess.prompt_id, Prompt.user_id == user_id)
+                .first()
+            )
+            if prompt_row:
+                system_prompt = prompt_row.content
+
+    user_data = get_user_data(user_id)
+    extra_parts = []
+    if user_data["profile"]:
+        extra_parts.append(f"User profile:\n{user_data['profile']}")
+    if user_data["memory"] and not sess.temporary:
+        extra_parts.append(f"Things I've learned about this user:\n{user_data['memory']}")
+    if chat_service.has_tool_history(sess.messages):
+        extra_parts.append(chat_service.TOOL_HISTORY_NOTE)
+    if extra_parts:
+        suffix = "\n\n".join(extra_parts)
+        system_prompt = f"{system_prompt}\n\n---\n\n{suffix}" if system_prompt else suffix
+    return system_prompt
+
+
+def _record_usage(
+    user_id: str, session_id: str | None, temporary: bool, model_cfg: dict, usage_data: dict
+) -> None:
+    from models.usage import UsageRecord
+
+    with get_session() as db:
+        db.add(
+            UsageRecord(
+                user_id=user_id,
+                session_id=None if temporary else session_id,
+                provider=model_cfg.get("provider", ""),
+                model=model_cfg.get("model", ""),
+                prompt_tokens=usage_data.get("prompt", 0),
+                reply_tokens=usage_data.get("reply", 0),
+                total_tokens=usage_data.get("total", 0),
+                created_at=datetime.utcnow().isoformat(),
+            )
+        )
+
+
+_CONTINUE_INSTRUCTION = (
+    "Continue your previous response directly where you left off. "
+    "Do not repeat, summarize, or apologize for the previous text."
+)
+
+
+@router.post("/chats/{chat_id}/continue")
+async def continue_message(
+    chat_id: str,
+    body: ContinueBody | None = None,
+    current_user: dict = Depends(login_required),
+):
+    """Continue an interrupted reply (via partial_reply) or the last saved assistant reply."""
+    body = body or ContinueBody()
+    user_id = current_user["user_id"]
+    user_state = state.get_or_init(user_id)
+
+    if user_state["current_session"].id != chat_id:
+        sess = chat_service.get_session_by_id(chat_id, user_id)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Chat not found")
+        state.set_state(user_id, {"current_session": sess})
+        user_state = state.get_or_init(user_id)
+
+    sess = user_state["current_session"]
+    if body.prompt_id is not None:
+        sess.prompt_id = body.prompt_id
+
+    partial = body.partial_reply
+    unsaved_user = body.user_message.strip()
+    is_unsaved_interrupted = bool(partial and unsaved_user) and (
+        not sess.messages
+        or sess.messages[-1].role != "model"
+        or sess.messages[-1].parts[0] != partial
+    )
+    if is_unsaved_interrupted:
+        base_messages = [
+            *sess.messages,
+            MessageSchema(role="user", parts=[unsaved_user]),
+            MessageSchema(role="model", parts=[partial]),
+        ]
+        existing_reply = partial
+    else:
+        if not sess.messages or sess.messages[-1].role != "model":
+            raise HTTPException(status_code=400, detail="No assistant reply to continue")
+        base_messages = list(sess.messages)
+        existing_reply = sess.messages[-1].parts[0]
+
+    def sync_continue():
+        continuation = ""
+        usage_data: dict | None = None
+        tool_traces: list[dict] = []
+        reply_images: list[str] = []
+        sources: list[dict] = (
+            list(sess.messages[-1].sources)
+            if (not is_unsaved_interrupted and sess.messages)
+            else []
+        )
+        model_cfg = llm.load_config()
+        model_name = model_cfg.get("model", "")
+        if model_name:
+            yield f"event: meta\ndata: {json.dumps({'model': model_name})}\n\n"
+
+        messages = chat_service.build_chat_messages(
+            base_messages, sess.summary, _CONTINUE_INSTRUCTION
+        )
+        system_prompt = _build_system_prompt(user_id, sess)
+
+        try:
+            stream_kwargs: dict = {
+                "web_search": body.web_search,
+                "code_interpreter": body.code_interpreter,
+                "mcp_servers": body.mcp_servers,
+            }
+            if body.image_generation:
+                stream_kwargs["image_generation"] = True
+            if body.reasoning_effort is not None:
+                stream_kwargs["reasoning_effort"] = body.reasoning_effort
+            if body.temperature is not None:
+                stream_kwargs["temperature"] = body.temperature
+            if body.top_p is not None:
+                stream_kwargs["top_p"] = body.top_p
+            if body.max_tokens is not None:
+                stream_kwargs["max_tokens"] = body.max_tokens
+            for item in llm.stream_chat(messages, system_prompt, **stream_kwargs):
+                if isinstance(item, dict) and "usage" in item:
+                    usage_data = item["usage"]
+                    yield f"event: usage\ndata: {json.dumps(item['usage'])}\n\n"
+                elif isinstance(item, dict) and "thinking" in item:
+                    yield f"event: thinking\ndata: {json.dumps(item['thinking'])}\n\n"
+                elif isinstance(item, dict) and "searching" in item:
+                    yield f"event: searching\ndata: {json.dumps(item['searching'])}\n\n"
+                elif isinstance(item, dict) and "executing" in item:
+                    yield f"event: executing\ndata: {json.dumps(item['executing'])}\n\n"
+                elif isinstance(item, dict) and "code_result" in item:
+                    yield f"event: code_result\ndata: {json.dumps(item['code_result'])}\n\n"
+                elif isinstance(item, dict) and "image" in item:
+                    data_url = item["image"].get("data_url")
+                    if isinstance(data_url, str) and data_url:
+                        reply_images.append(data_url)
+                        yield f"event: image\ndata: {json.dumps(item['image'])}\n\n"
+                elif isinstance(item, dict) and "sources" in item:
+                    sources = chat_service.merge_sources(sources, item["sources"])
+                    yield f"event: sources\ndata: {json.dumps(sources)}\n\n"
+                elif isinstance(item, dict) and "tool_trace" in item:
+                    tool_traces.append(item["tool_trace"])
+                else:
+                    continuation += item
+                    yield f"data: {json.dumps(item)}\n\n"
+        except Exception as e:
+            yield f"event: error\ndata: {json.dumps(_parse_error(e))}\n\n"
+            yield 'data: "[DONE]"\n\n'
+            return
+
+        combined_reply = existing_reply + continuation
+        if is_unsaved_interrupted:
+            is_first = len(sess.messages) == 0
+            sess.messages.append(MessageSchema(role="user", parts=[unsaved_user]))
+            sess.messages.append(
+                MessageSchema(
+                    role="model",
+                    parts=[combined_reply],
+                    images=reply_images,
+                    tool_calls=tool_traces,
+                    sources=sources,
+                    model=model_name,
+                )
+            )
+            if is_first and combined_reply and not sess.temporary:
+                try:
+                    title = _generate_title(unsaved_user, combined_reply)
+                    sess.title = title
+                    yield f"event: title\ndata: {json.dumps({'id': sess.id, 'title': title})}\n\n"
+                except Exception:
+                    pass
+        else:
+            last = sess.messages[-1]
+            last.parts = [combined_reply]
+            last.images = [*last.images, *reply_images]
+            last.tool_calls = [*last.tool_calls, *tool_traces]
+            last.sources = sources
+            if model_name:
+                last.model = model_name
+
+        if usage_data:
+            _record_usage(user_id, sess.id, sess.temporary, model_cfg, usage_data)
+
+        chat_service.save_session(sess, user_id)
+        yield f"event: versions\ndata: {json.dumps(chat_service.version_info(sess))}\n\n"
+        yield 'data: "[DONE]"\n\n'
+
+    return StreamingResponse(
+        iterate_in_threadpool(sync_continue()),
         media_type="text/event-stream",
     )

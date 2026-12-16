@@ -1,7 +1,10 @@
 import json
+import os
+import re
 import secrets
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
+from typing import Any
 
 from sqlalchemy import exists, or_
 from sqlalchemy.orm import joinedload
@@ -33,8 +36,10 @@ def _orm_to_schema(sess: ChatSession) -> ChatSessionSchema:
                 role=m.role,
                 parts=[m.content],
                 images=json.loads(m.images or "[]"),
+                attachments=json.loads(m.attachments or "[]"),
                 tool_calls=json.loads(m.tool_calls or "[]"),
                 sources=json.loads(m.sources or "[]"),
+                model=m.model or "",
             )
             for m in sess.messages
         ],
@@ -227,10 +232,12 @@ def fork_session(
                 role=m.role,
                 parts=list(m.parts),
                 images=list(m.images),
+                attachments=[dict(a) for a in m.attachments] if include_private else [],
                 tool_calls=list(m.tool_calls) if include_private else [],
                 sources=list(m.sources)
                 if include_private
                 else [s for s in m.sources if s.get("type") == "web"],
+                model=m.model or "",
             )
             for m in msgs
         ],
@@ -284,8 +291,10 @@ def save_session(session: ChatSessionSchema, user_id: str) -> None:
                     role=msg.role,
                     content=msg.parts[0],
                     images=json.dumps(msg.images),
+                    attachments=json.dumps(msg.attachments, ensure_ascii=False),
                     tool_calls=json.dumps(msg.tool_calls, ensure_ascii=False),
                     sources=json.dumps(msg.sources, ensure_ascii=False),
+                    model=msg.model or "",
                     position=i,
                 )
             )
@@ -476,6 +485,160 @@ def switch_version(sess: ChatSessionSchema, pair_index: int, version_index: int)
 
 
 # ---------------------------------------------------------------------------
+# Import (AI Workspace JSON & ChatGPT conversations.json)
+# ---------------------------------------------------------------------------
+
+MAX_IMPORT_CHATS = 100
+_SAFE_IMAGE_DATA_URL_RE = re.compile(r"^data:image/(png|jpe?g|gif|webp);base64,")
+
+
+def _ts_to_iso(value: Any, fallback: str) -> str:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    if isinstance(value, (int, float)) and value > 0:
+        try:
+            return datetime.fromtimestamp(value, tz=timezone.utc).replace(tzinfo=None).isoformat()
+        except Exception:
+            return fallback
+    return fallback
+
+
+def _filter_images(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    return [x for x in raw if isinstance(x, str) and _SAFE_IMAGE_DATA_URL_RE.match(x)]
+
+
+def _parse_chatgpt_conversation(obj: dict, now: str) -> dict | None:
+    mapping = obj.get("mapping")
+    if not isinstance(mapping, dict) or not mapping:
+        return None
+    node_id = obj.get("current_node")
+    if not node_id or node_id not in mapping:
+        # Pick the last leaf node with a message if current_node is absent.
+        node_id = next(
+            (k for k in reversed(list(mapping.keys())) if isinstance(mapping[k], dict)),
+            None,
+        )
+    chain: list[dict] = []
+    seen: set[str] = set()
+    while node_id and node_id in mapping and node_id not in seen:
+        seen.add(node_id)
+        node = mapping[node_id]
+        if isinstance(node, dict):
+            msg = node.get("message")
+            if isinstance(msg, dict):
+                role = (msg.get("author") or {}).get("role")
+                content = msg.get("content") or {}
+                parts = content.get("parts") if isinstance(content, dict) else None
+                if role in ("user", "assistant") and isinstance(parts, list):
+                    text = "\n".join(p for p in parts if isinstance(p, str)).strip()
+                    if text:
+                        chain.append(
+                            {
+                                "role": "model" if role == "assistant" else "user",
+                                "content": text,
+                                "images": [],
+                            }
+                        )
+            node_id = node.get("parent")
+        else:
+            break
+    chain.reverse()
+    if not chain:
+        return None
+    title = str(obj.get("title") or "").strip()[:80]
+    return {
+        "title": title,
+        "summary": "",
+        "created_at": _ts_to_iso(obj.get("create_time"), now),
+        "updated_at": _ts_to_iso(obj.get("update_time"), now),
+        "messages": chain,
+    }
+
+
+def _parse_workspace_conversation(obj: dict, now: str) -> dict | None:
+    raw_msgs = obj.get("messages")
+    if not isinstance(raw_msgs, list):
+        return None
+    msgs: list[dict] = []
+    for m in raw_msgs:
+        if not isinstance(m, dict):
+            continue
+        role = m.get("role")
+        if role == "assistant":
+            role = "model"
+        if role not in ("user", "model"):
+            continue
+        content = m.get("content")
+        if content is None and isinstance(m.get("parts"), list) and m["parts"]:
+            content = m["parts"][0]
+        if not isinstance(content, str):
+            continue
+        images = _filter_images(m.get("images"))
+        if not content.strip() and not images:
+            continue
+        msgs.append({"role": role, "content": content, "images": images})
+    if not msgs and not str(obj.get("summary") or "").strip():
+        return None
+    return {
+        "title": str(obj.get("title") or "").strip()[:80],
+        "summary": str(obj.get("summary") or "").strip(),
+        "created_at": _ts_to_iso(obj.get("created_at"), now),
+        "updated_at": _ts_to_iso(obj.get("updated_at"), now),
+        "messages": msgs,
+    }
+
+
+def parse_imported_chats(payload: Any) -> list[dict]:
+    """Parse an AI Workspace export or ChatGPT conversations.json into normalized chat dicts."""
+    items = (
+        payload if isinstance(payload, list) else ([payload] if isinstance(payload, dict) else [])
+    )
+    if not items:
+        raise ValueError("Expected a JSON chat object or a non-empty list of chats.")
+    if len(items) > MAX_IMPORT_CHATS:
+        raise ValueError(f"Too many chats in one import (max {MAX_IMPORT_CHATS}).")
+    now = _now_iso()
+    parsed: list[dict] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        entry = (
+            _parse_chatgpt_conversation(item, now)
+            if "mapping" in item
+            else _parse_workspace_conversation(item, now)
+        )
+        if entry:
+            parsed.append(entry)
+    if not parsed:
+        raise ValueError("No valid conversations found in the uploaded JSON.")
+    return parsed
+
+
+def import_sessions(user_id: str, payload: Any) -> list[str]:
+    """Persist imported chats for `user_id` and return their newly assigned session IDs."""
+    parsed = parse_imported_chats(payload)
+    ids: list[str] = []
+    for entry in parsed:
+        sess = ChatSessionSchema(
+            id=str(uuid.uuid4()),
+            user_id=user_id,
+            title=entry["title"],
+            summary=entry["summary"],
+            messages=[
+                MessageSchema(role=m["role"], parts=[m["content"]], images=m["images"])
+                for m in entry["messages"]
+            ],
+            created_at=entry["created_at"],
+            updated_at=entry["updated_at"],
+        )
+        save_session(sess, user_id)
+        ids.append(sess.id)
+    return ids
+
+
+# ---------------------------------------------------------------------------
 # Conversation logic (pure, no DB)
 # ---------------------------------------------------------------------------
 
@@ -499,6 +662,20 @@ def _format_tool_history(tool_calls: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def format_attachments(attachments: list[dict]) -> str:
+    """Render inline code/data files as fenced Markdown blocks for the model prompt."""
+    if not attachments:
+        return ""
+    blocks: list[str] = []
+    for att in attachments:
+        name = str(att.get("name") or "file").strip() or "file"
+        content = str(att.get("content") or "")
+        ext = os.path.splitext(name)[1].lstrip(".").lower()
+        fence = "````" if "```" in content else "```"
+        blocks.append(f"Attached file `{name}`:\n{fence}{ext}\n{content}\n{fence}")
+    return "\n\n".join(blocks)
+
+
 def build_chat_messages(
     messages: list[MessageSchema],
     summary: str,
@@ -515,10 +692,13 @@ def build_chat_messages(
     model_positions = [i for i, m in enumerate(messages) if m.role == "model"]
     with_tools = set(model_positions[-TOOL_HISTORY_TURNS:])
     for i, m in enumerate(messages):
-        parts = m.parts
+        text = m.parts[0]
+        if m.role == "user" and m.attachments:
+            att_text = format_attachments(m.attachments)
+            text = f"{att_text}\n\n{text}" if text else att_text
         if i in with_tools and m.tool_calls:
-            parts = [f"{_format_tool_history(m.tool_calls)}\n\n{m.parts[0]}"]
-        hist.append({"role": m.role, "parts": parts, "images": m.images})
+            text = f"{_format_tool_history(m.tool_calls)}\n\n{text}"
+        hist.append({"role": m.role, "parts": [text], "images": m.images})
 
     hist.append({"role": "user", "parts": [user_message], "images": images or []})
     return hist

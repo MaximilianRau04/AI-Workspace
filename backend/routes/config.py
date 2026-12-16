@@ -3,7 +3,7 @@ import re
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import llm
 import state
@@ -78,6 +78,9 @@ class ModelConfigBody(BaseModel):
     base_url: Optional[str] = None
     reasoning: Optional[bool] = None
     reasoning_effort: Optional[Literal["off", "low", "medium", "high"]] = None
+    temperature: Optional[float] = Field(None, ge=0.0, le=2.0)
+    top_p: Optional[float] = Field(None, gt=0.0, le=1.0)
+    max_tokens: Optional[int] = Field(None, ge=1, le=200000)
 
 
 class PresetsBody(BaseModel):
@@ -120,6 +123,9 @@ async def get_config(current_user: dict = Depends(login_required)):
             "base_url": model_cfg.get("base_url", ""),
             "reasoning": model_cfg.get("reasoning", False),
             "reasoning_effort": llm.resolve_reasoning_effort(model_cfg),
+            "temperature": model_cfg.get("temperature"),
+            "top_p": model_cfg.get("top_p"),
+            "max_tokens": model_cfg.get("max_tokens"),
             "presets": model_cfg.get("presets", [])
             if current_user["is_admin"]
             else [
@@ -164,6 +170,15 @@ async def set_model_config(body: ModelConfigBody, current_user: dict = Depends(a
             "base_url": body.base_url if body.base_url is not None else cfg.get("base_url", ""),
             "reasoning": reasoning,
             "reasoning_effort": effort,
+            "temperature": (
+                body.temperature
+                if "temperature" in body.model_fields_set
+                else cfg.get("temperature")
+            ),
+            "top_p": body.top_p if "top_p" in body.model_fields_set else cfg.get("top_p"),
+            "max_tokens": (
+                body.max_tokens if "max_tokens" in body.model_fields_set else cfg.get("max_tokens")
+            ),
         }
     )
     llm.save_config(cfg)

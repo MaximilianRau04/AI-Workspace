@@ -47,8 +47,10 @@ def _migrate_columns() -> None:
         ("sessions", "share_token", "TEXT"),
         ("documents", "folder_id", "TEXT"),
         ("messages", "images", "TEXT DEFAULT '[]'"),
+        ("messages", "attachments", "TEXT DEFAULT '[]'"),
         ("messages", "tool_calls", "TEXT DEFAULT '[]'"),
         ("messages", "sources", "TEXT DEFAULT '[]'"),
+        ("messages", "model", "TEXT DEFAULT ''"),
     ]
     with engine.connect() as conn:
         for table, col, col_def in migrations:

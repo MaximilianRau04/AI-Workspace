@@ -45,6 +45,7 @@ def test_chats_are_isolated(two_users):
     assert bob.post(f"/chats/{chat_id}/share").status_code == 404
     assert bob.delete(f"/chats/{chat_id}/share").status_code == 404
     assert bob.post(f"/chats/{chat_id}/fork").status_code == 404
+    assert bob.post(f"/chats/{chat_id}/continue", json={}).status_code == 404
     assert bob.patch(f"/chats/{chat_id}/archive", json={"archived": True}).status_code == 404
     assert (
         bob.patch(

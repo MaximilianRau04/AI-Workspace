@@ -82,6 +82,7 @@ app.include_router(voice.router)
 
 @app.get("/")
 @app.get("/c/{session_id}")
+@app.get("/compare")
 async def index(request: Request, session_id: str = None):
     if "user_id" not in request.session:
         return RedirectResponse(url="/login")

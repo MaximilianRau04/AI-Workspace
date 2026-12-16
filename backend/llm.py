@@ -28,6 +28,9 @@ DEFAULTS: dict = {
     "base_url": "",
     "reasoning": False,
     "reasoning_effort": None,
+    "temperature": None,
+    "top_p": None,
+    "max_tokens": None,
     "presets": [],
     "stt_backend": "google",
     "tts_voice": "de-DE-ConradNeural",
@@ -56,6 +59,20 @@ def resolve_reasoning_effort(cfg: dict, override: str | None = None) -> str:
     return "medium" if cfg.get("reasoning") else "off"
 
 
+def resolve_generation_params(
+    cfg: dict,
+    temperature: float | None = None,
+    top_p: float | None = None,
+    max_tokens: int | None = None,
+) -> dict:
+    """Resolve optional sampling parameters; None means leave the provider default."""
+    return {
+        "temperature": temperature if temperature is not None else cfg.get("temperature"),
+        "top_p": top_p if top_p is not None else cfg.get("top_p"),
+        "max_tokens": max_tokens if max_tokens is not None else cfg.get("max_tokens"),
+    }
+
+
 MAX_AGENT_STEPS = 10
 TOOL_TRACE_MAX_CHARS = 2000  # per tool result kept in the chat history
 
@@ -66,9 +83,12 @@ TOOL_TRACE_MAX_CHARS = 2000  # per tool result kept in the chat history
 
 
 def _build_tool_addendum(
-    web_search: bool, code_interpreter: bool, mcp_tools: list[dict] | None = None
+    web_search: bool,
+    code_interpreter: bool,
+    mcp_tools: list[dict] | None = None,
+    image_generation: bool = False,
 ) -> str:
-    if not web_search and not code_interpreter and not mcp_tools:
+    if not web_search and not code_interpreter and not mcp_tools and not image_generation:
         return ""
     lines = [
         "\n\nYou have access to the following tools. When you need to use one, respond with ONLY this JSON block and nothing else before or after it:",
@@ -85,6 +105,10 @@ def _build_tool_addendum(
     if code_interpreter:
         lines.append(
             '- execute_code: Execute code. Args: {"language": "python|javascript|typescript|bash|ruby|php|perl|elixir|lua|c|cpp|java|go|rust|csharp", "code": "your code"}'
+        )
+    if image_generation:
+        lines.append(
+            '- generate_image: Generate an image from a detailed description. Args: {"prompt": "detailed description", "size": "1024x1024"}'
         )
     for tool in mcp_tools or []:
         lines.append(
@@ -147,6 +171,11 @@ def stream_chat(
     code_interpreter: bool = False,
     mcp_servers: list[str] | None = None,
     reasoning_effort: str | None = None,
+    image_generation: bool = False,
+    temperature: float | None = None,
+    top_p: float | None = None,
+    max_tokens: int | None = None,
+    config_override: dict | None = None,
 ) -> Iterator[str | dict]:
     """
     Yield text chunks from the configured LLM.
@@ -154,11 +183,15 @@ def stream_chat(
     May yield {"searching": str} when a web_search tool call is in progress.
     May yield {"executing": {"language": str, "code": str}} before code execution.
     May yield {"code_result": {"language": str, "code": str, "stdout": str, "stderr": str, "exit_code": int}}.
+    May yield {"image": {"data_url": str, "prompt": str, "model": str}} when generate_image runs.
     The final item may be {"usage": {"prompt": N, "reply": N, "total": N}}.
     messages format: [{"role": "user"/"model", "parts": ["..."]}]
     mcp_servers: IDs of enabled MCP servers whose tools should be offered to the model.
     """
     cfg = load_config()
+    if config_override:
+        cfg = {**cfg, **config_override}
+    gen_params = resolve_generation_params(cfg, temperature, top_p, max_tokens)
     provider = cfg["provider"]
     mcp_servers = mcp_servers or []
     if provider == "gemini":
@@ -170,6 +203,8 @@ def stream_chat(
             code_interpreter,
             mcp_servers,
             reasoning_effort,
+            image_generation,
+            gen_params,
         )
     elif provider == "openai":
         yield from _stream_openai(
@@ -180,6 +215,8 @@ def stream_chat(
             code_interpreter,
             mcp_servers,
             reasoning_effort,
+            image_generation,
+            gen_params,
         )
     elif provider == "anthropic":
         yield from _stream_anthropic(
@@ -190,6 +227,8 @@ def stream_chat(
             code_interpreter,
             mcp_servers,
             reasoning_effort,
+            image_generation,
+            gen_params,
         )
     else:
         raise ValueError(f"Unknown provider: {provider!r}")
@@ -242,7 +281,7 @@ def _to_openai_messages(messages: list[dict]) -> list[dict]:
     for m in messages:
         role = "assistant" if m["role"] in ("model", "assistant") else m["role"]
         text = m["parts"][0]
-        images = m.get("images") or []
+        images = (m.get("images") or []) if role == "user" else []
         if images:
             content: list | str = [{"type": "text", "text": text}] if text else []
             content += [{"type": "image_url", "image_url": {"url": url}} for url in images]
@@ -257,7 +296,7 @@ def _to_anthropic_messages(messages: list[dict]) -> list[dict]:
     for m in messages:
         role = "assistant" if m["role"] in ("model", "assistant") else m["role"]
         text = m["parts"][0]
-        images = m.get("images") or []
+        images = (m.get("images") or []) if role == "user" else []
         if images:
             content: list = []
             for url in images:
@@ -336,13 +375,15 @@ def _parse_think_tags(text_iter: Iterator[str]) -> Iterator[str | dict]:
 # ---------------------------------------------------------------------------
 
 
-def _run_tool(name: str, args: dict) -> tuple[list[dict], str]:
+def _run_tool(name: str, args: dict, cfg: dict | None = None) -> tuple[list[dict], str]:
     """Execute a tool call. Returns (events_to_yield, result_text).
 
     The events end with a {"tool_trace": ...} item so the caller can store the call
     and a truncated result in the chat history.
     """
-    events, result_text = _dispatch_tool(name, args)
+    events, result_text = (
+        _dispatch_tool(name, args) if cfg is None else _dispatch_tool(name, args, cfg)
+    )
     # Gemini args can hold proto containers; round-trip so the trace is plain JSON
     trace_args = json.loads(json.dumps(args, default=str))
     trace = {"name": name, "args": trace_args, "result": result_text}
@@ -351,8 +392,15 @@ def _run_tool(name: str, args: dict) -> tuple[list[dict], str]:
     return [*events, {"tool_trace": trace}], result_text
 
 
-def _dispatch_tool(name: str, args: dict) -> tuple[list[dict], str]:
-    from tools import execute_code, fetch_url, format_code_result, format_results, web_search
+def _dispatch_tool(name: str, args: dict, cfg: dict | None = None) -> tuple[list[dict], str]:
+    from tools import (
+        execute_code,
+        fetch_url,
+        format_code_result,
+        format_results,
+        generate_image,
+        web_search,
+    )
 
     if name.startswith("mcp__"):
         from mcp_manager import manager as mcp_manager
@@ -404,6 +452,28 @@ def _dispatch_tool(name: str, args: dict) -> tuple[list[dict], str]:
                 ]
             },
         ], format_code_result(result)
+    if name == "generate_image":
+        prompt = args.get("prompt", "")
+        size = args.get("size", "1024x1024")
+        try:
+            img = generate_image(prompt, size=size, cfg=cfg)
+        except Exception as exc:
+            return [
+                {"searching": f"Generating image: {prompt[:60]}"}
+            ], f"Image generation failed: {exc}"
+        return [
+            {"searching": f"Generating image: {prompt[:60]}"},
+            {"image": img},
+            {
+                "sources": [
+                    {
+                        "type": "tool",
+                        "name": "generate_image",
+                        "title": f"Image ({img['model']})",
+                    }
+                ]
+            },
+        ], "Image generated successfully and displayed to the user."
     return [], f"Unknown tool: {name}"
 
 
@@ -415,7 +485,10 @@ _CODE_LANGS = "python, javascript, typescript, bash, ruby, php, perl, elixir, lu
 
 
 def _tool_specs(
-    web_search: bool, code_interpreter: bool, mcp_servers: list[str] | None
+    web_search: bool,
+    code_interpreter: bool,
+    mcp_servers: list[str] | None,
+    image_generation: bool = False,
 ) -> list[dict]:
     """Provider-neutral tool definitions: [{name, description, input_schema}]."""
     specs: list[dict] = []
@@ -466,6 +539,31 @@ def _tool_specs(
                 },
             }
         )
+    if image_generation:
+        specs.append(
+            {
+                "name": "generate_image",
+                "description": (
+                    "Generate an image from a detailed text description. Use when the user asks "
+                    "you to create, draw, illustrate, or generate a picture."
+                ),
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "prompt": {
+                            "type": "string",
+                            "description": "Detailed description of the image to generate",
+                        },
+                        "size": {
+                            "type": "string",
+                            "description": "Optional dimensions: 1024x1024, 1536x1024, or 1024x1536",
+                            "enum": ["1024x1024", "1536x1024", "1024x1536"],
+                        },
+                    },
+                    "required": ["prompt"],
+                },
+            }
+        )
     if mcp_servers:
         from mcp_manager import manager as mcp_manager
 
@@ -500,6 +598,7 @@ class StepResult:
 def _agent_loop(
     step: Callable[[StepResult], Iterator[str | dict]],
     add_results: Callable[[list[tuple[ToolCall, str]]], None],
+    cfg: dict | None = None,
 ) -> Iterator[str | dict]:
     """Run model turns until no tool is called or MAX_AGENT_STEPS is reached.
 
@@ -516,7 +615,11 @@ def _agent_loop(
             break
         outputs = []
         for call in result.tool_calls:
-            events, result_text = _run_tool(call.name, call.args)
+            events, result_text = (
+                _run_tool(call.name, call.args)
+                if cfg is None
+                else _run_tool(call.name, call.args, cfg)
+            )
             yield from events
             outputs.append((call, result_text))
         add_results(outputs)
@@ -589,9 +692,10 @@ def _gemini_parts(m: dict) -> list:
     text = m["parts"][0]
     if text:
         parts.append(text)
-    for data_url in m.get("images") or []:
-        mime, data = _split_data_url(data_url)
-        parts.append({"mime_type": mime, "data": base64.b64decode(data)})
+    if m.get("role") == "user":
+        for data_url in m.get("images") or []:
+            mime, data = _split_data_url(data_url)
+            parts.append({"mime_type": mime, "data": base64.b64decode(data)})
     return parts or [""]
 
 
@@ -603,6 +707,8 @@ def _stream_gemini(
     code_interpreter=False,
     mcp_servers: list[str] | None = None,
     reasoning_effort: str | None = None,
+    image_generation: bool = False,
+    gen_params: dict | None = None,
 ):
     import google.generativeai as genai
 
@@ -614,6 +720,7 @@ def _stream_gemini(
     history = [{"role": m["role"], "parts": _gemini_parts(m)} for m in messages[:-1]]
     effort = resolve_reasoning_effort(cfg, reasoning_effort)
     reasoning = effort != "off"
+    params = gen_params or {}
     model_name = cfg["model"]
 
     use_native = reasoning and any(model_name.startswith(m) for m in _GEMINI_THINKING_MODELS)
@@ -629,19 +736,32 @@ def _stream_gemini(
             description=t["description"],
             parameters=_json_schema_to_gemini_schema(genai, t["input_schema"]),
         )
-        for t in _tool_specs(web_search_enabled, code_interpreter, mcp_servers)
+        for t in _tool_specs(web_search_enabled, code_interpreter, mcp_servers, image_generation)
     ]
     tools_list = [genai.protos.Tool(function_declarations=fn_decls)] if fn_decls else None
 
     thinking_budget = _GEMINI_THINKING_BUDGETS.get(effort, 8192)
 
     def _make_model(with_thinking):
+        gc_kwargs: dict = {}
+        if params.get("temperature") is not None:
+            gc_kwargs["temperature"] = params["temperature"]
+        if params.get("top_p") is not None:
+            gc_kwargs["top_p"] = params["top_p"]
+        if params.get("max_tokens") is not None:
+            gc_kwargs["max_output_tokens"] = params["max_tokens"]
         gc = None
         if with_thinking:
             try:
-                gc = genai.GenerationConfig(thinking_config={"thinking_budget": thinking_budget})
+                gc = genai.GenerationConfig(
+                    thinking_config={"thinking_budget": thinking_budget}, **gc_kwargs
+                )
             except Exception:
                 with_thinking = False
+                if gc_kwargs:
+                    gc = genai.GenerationConfig(**gc_kwargs)
+        elif gc_kwargs:
+            gc = genai.GenerationConfig(**gc_kwargs)
         m = genai.GenerativeModel(
             model_name,
             system_instruction=actual_prompt or None,
@@ -720,7 +840,7 @@ def _stream_gemini(
         ]
         loop["input"] = responses[0] if len(responses) == 1 else responses
 
-    yield from _agent_loop(step, add_results)
+    yield from _agent_loop(step, add_results, cfg=cfg if image_generation else None)
 
 
 def _generate_gemini(prompt, cfg):
@@ -760,10 +880,13 @@ def _stream_openai(
     code_interpreter=False,
     mcp_servers: list[str] | None = None,
     reasoning_effort: str | None = None,
+    image_generation: bool = False,
+    gen_params: dict | None = None,
 ):
     client = _openai_client(cfg)
     effort = resolve_reasoning_effort(cfg, reasoning_effort)
     reasoning = effort != "off"
+    params = gen_params or {}
     model = cfg["model"]
     is_ollama = bool(cfg.get("base_url"))
 
@@ -781,7 +904,9 @@ def _stream_openai(
         mcp_tools = mcp_manager.list_tools_cached(mcp_servers)
 
     # Ollama/LM Studio: inject tools into the system prompt — most local models lack native tool support
-    use_prompt_tools = is_ollama and (web_search_enabled or code_interpreter or mcp_tools)
+    use_prompt_tools = is_ollama and (
+        web_search_enabled or code_interpreter or mcp_tools or image_generation
+    )
 
     oai_messages: list[dict] = []
     if system_prompt:
@@ -796,7 +921,9 @@ def _stream_openai(
             oai_messages.append({"role": "system", "content": cot.strip()})
 
     if use_prompt_tools:
-        addendum = _build_tool_addendum(web_search_enabled, code_interpreter, mcp_tools)
+        addendum = _build_tool_addendum(
+            web_search_enabled, code_interpreter, mcp_tools, image_generation
+        )
         if oai_messages:
             oai_messages[0]["content"] += addendum
         else:
@@ -811,9 +938,18 @@ def _stream_openai(
     if use_prompt_tools:
 
         def prompt_step(result: StepResult):
-            completion = client.chat.completions.create(
-                model=model, messages=list(current_messages), stream=False
-            )
+            p_kwargs: dict = {
+                "model": model,
+                "messages": list(current_messages),
+                "stream": False,
+            }
+            if params.get("temperature") is not None:
+                p_kwargs["temperature"] = params["temperature"]
+            if params.get("top_p") is not None:
+                p_kwargs["top_p"] = params["top_p"]
+            if params.get("max_tokens") is not None:
+                p_kwargs["max_tokens"] = params["max_tokens"]
+            completion = client.chat.completions.create(**p_kwargs)
             if completion.usage:
                 result.prompt_tokens = completion.usage.prompt_tokens or 0
                 result.reply_tokens = completion.usage.completion_tokens or 0
@@ -842,7 +978,9 @@ def _stream_openai(
                     }
                 )
 
-        yield from _agent_loop(prompt_step, prompt_add_results)
+        yield from _agent_loop(
+            prompt_step, prompt_add_results, cfg=cfg if image_generation else None
+        )
         return
 
     # Native tool-calling path (OpenAI cloud + reasoning models)
@@ -855,15 +993,25 @@ def _stream_openai(
                 "parameters": t["input_schema"],
             },
         }
-        for t in _tool_specs(web_search_enabled, code_interpreter, mcp_servers)
+        for t in _tool_specs(web_search_enabled, code_interpreter, mcp_servers, image_generation)
     ]
 
     def step(result: StepResult):
         create_kwargs: dict = {"model": model, "messages": list(current_messages), "stream": True}
         if tools_param:
             create_kwargs["tools"] = tools_param
-        if is_native_reasoning and effort != "off":
-            create_kwargs["reasoning_effort"] = effort
+        if is_native_reasoning:
+            if effort != "off":
+                create_kwargs["reasoning_effort"] = effort
+            if params.get("max_tokens") is not None:
+                create_kwargs["max_completion_tokens"] = params["max_tokens"]
+        else:
+            if params.get("temperature") is not None:
+                create_kwargs["temperature"] = params["temperature"]
+            if params.get("top_p") is not None:
+                create_kwargs["top_p"] = params["top_p"]
+            if params.get("max_tokens") is not None:
+                create_kwargs["max_tokens"] = params["max_tokens"]
         if not is_ollama:
             create_kwargs["stream_options"] = {"include_usage": True}
         stream = client.chat.completions.create(**create_kwargs)
@@ -920,7 +1068,7 @@ def _stream_openai(
             {"role": "tool", "tool_call_id": c.id, "content": text} for c, text in outputs
         )
 
-    yield from _agent_loop(step, add_results)
+    yield from _agent_loop(step, add_results, cfg=cfg if image_generation else None)
 
 
 def _generate_openai(prompt, cfg):
@@ -957,10 +1105,13 @@ def _stream_anthropic(
     code_interpreter=False,
     mcp_servers: list[str] | None = None,
     reasoning_effort: str | None = None,
+    image_generation: bool = False,
+    gen_params: dict | None = None,
 ):
     client = _anthropic_client(cfg)
     effort = resolve_reasoning_effort(cfg, reasoning_effort)
     reasoning = effort != "off"
+    params = gen_params or {}
     model = cfg["model"]
 
     use_native = reasoning and any(model.startswith(m) for m in _ANTHROPIC_NATIVE_THINKING)
@@ -971,17 +1122,27 @@ def _stream_anthropic(
         actual_system = (system_prompt + cot).strip() if system_prompt else cot.strip()
 
     budget = _ANTHROPIC_THINKING_BUDGETS.get(effort, 10000)
+    requested_max = params.get("max_tokens")
+    if use_native:
+        max_toks = max(requested_max or (budget + 8096), budget + 1024)
+    else:
+        max_toks = requested_max or 8096
     kwargs: dict = {
         "model": model,
-        "max_tokens": (budget + 8096) if use_native else 8096,
+        "max_tokens": max_toks,
         "messages": _to_anthropic_messages(messages),
     }
     if actual_system:
         kwargs["system"] = actual_system
     if use_native:
         kwargs["thinking"] = {"type": "enabled", "budget_tokens": budget}
+    else:
+        if params.get("temperature") is not None:
+            kwargs["temperature"] = params["temperature"]
+        if params.get("top_p") is not None:
+            kwargs["top_p"] = params["top_p"]
 
-    tools = _tool_specs(web_search_enabled, code_interpreter, mcp_servers)
+    tools = _tool_specs(web_search_enabled, code_interpreter, mcp_servers, image_generation)
     if tools:
         kwargs["tools"] = tools
     current_messages = list(kwargs["messages"])
@@ -1042,7 +1203,7 @@ def _stream_anthropic(
             }
         )
 
-    yield from _agent_loop(step, add_results)
+    yield from _agent_loop(step, add_results, cfg=cfg if image_generation else None)
 
 
 def _generate_anthropic(prompt, cfg):
