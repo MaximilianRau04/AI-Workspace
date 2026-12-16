@@ -10,6 +10,7 @@ import ChatPage from "./pages/ChatPage";
 import LoginPage from "./pages/LoginPage";
 import FoldersPage from "./pages/FoldersPage";
 import SharedChatPage from "./pages/SharedChatPage";
+import ComparePage from "./pages/ComparePage";
 
 export default function App() {
   return (
@@ -40,6 +41,7 @@ function AppRoutes() {
       </Route>
       <Route path="/folders" element={<FoldersPage />} />
       <Route path="/folders/:folderId" element={<FoldersPage />} />
+      <Route path="/compare" element={<ComparePage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

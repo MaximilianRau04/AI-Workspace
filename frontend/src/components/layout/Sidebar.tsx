@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useApp } from "../../context/AppContext";
 import { logout } from "../../api/auth";
-import { bulkChats } from "../../api/chats";
+import { bulkChats, importChats } from "../../api/chats";
 import type { Session } from "../../types";
 import ArchivedChatsModal from "./ArchivedChatsModal";
 import ChatSearchModal from "./ChatSearchModal";
@@ -37,13 +37,16 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkFolderOpen, setBulkFolderOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
   const onNewChatRef = useRef(onNewChat);
   useEffect(() => {
     onNewChatRef.current = onNewChat;
   });
 
   const onFoldersPage = location.pathname.startsWith("/folders");
+  const onComparePage = location.pathname.startsWith("/compare");
   const isMac =
     typeof navigator !== "undefined" &&
     /mac/i.test(navigator.platform || navigator.userAgent);
@@ -169,6 +172,31 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
     );
   }
 
+  async function handleImportFile(
+    e: React.ChangeEvent<HTMLInputElement>,
+  ): Promise<void> {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const parsed: unknown = JSON.parse(await file.text());
+      const res = await importChats(parsed);
+      await refreshSessions();
+      if (res.imported === 1 && res.ids[0]) {
+        setCurrentSessionId(res.ids[0]);
+        navigate(`/c/${res.ids[0]}`);
+      } else {
+        setImportNotice(`Imported ${res.imported} chats`);
+        setTimeout(() => setImportNotice(null), 3500);
+      }
+    } catch (err) {
+      setImportNotice(
+        err instanceof Error ? err.message : "Could not import JSON",
+      );
+      setTimeout(() => setImportNotice(null), 4000);
+    }
+  }
+
   return (
     <>
       {/* Sidebar panel */}
@@ -185,6 +213,37 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
             Chats
           </span>
           <div className="flex items-center gap-1">
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={(e) => {
+                void handleImportFile(e);
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => importInputRef.current?.click()}
+              title="Import chats (JSON)"
+              aria-label="Import chats"
+              className="w-6 h-6 rounded-[0.4rem] bg-transparent hover:bg-bg-hover border-none text-txt-dim hover:text-txt-primary flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                width="13"
+                height="13"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </svg>
+            </button>
             <button
               type="button"
               onClick={() => setArchiveOpen(true)}
@@ -236,6 +295,12 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
             )}
           </div>
         </div>
+
+        {importNotice && (
+          <div className="px-3 py-[0.35rem] text-[0.74rem] text-txt-primary bg-accent/10 border-b border-border truncate">
+            {importNotice}
+          </div>
+        )}
 
         {/* Bulk action toolbar */}
         {selectMode && (
@@ -365,6 +430,30 @@ export default function Sidebar({ onOpenSettings, onNewChat }: SidebarProps) {
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
             </svg>
             Folders
+          </button>
+          <button
+            onClick={() => navigate("/compare")}
+            className={`w-full flex items-center gap-[0.55rem] px-[0.65rem] py-[0.55rem] rounded-[0.65rem] text-[0.875rem] font-medium cursor-pointer transition-all border-none ${
+              onComparePage
+                ? "bg-accent-dim text-txt-primary"
+                : "bg-transparent hover:bg-bg-hover text-txt-dim hover:text-txt-primary"
+            }`}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="15"
+              height="15"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="flex-shrink-0"
+            >
+              <rect x="3" y="3" width="7" height="18" rx="1" />
+              <rect x="14" y="3" width="7" height="18" rx="1" />
+            </svg>
+            Compare
           </button>
         </div>
 
