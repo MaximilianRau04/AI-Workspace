@@ -147,26 +147,27 @@ The active provider and model are configured via the ⚙️ Settings button → 
 
 ## Features
 
-- **Multi-provider LLM** - switch between Gemini, OpenAI, Anthropic, or any local model via Ollama/LM Studio without restarting
+- **Multi-provider LLM & side-by-side compare** - switch between Gemini, OpenAI, Anthropic, or any local model via Ollama/LM Studio without restarting, or open **Compare** (`/compare`) in the sidebar to send the same prompt to two saved presets side by side and promote the better reply into a saved chat
 - **User accounts** - register & login; each user has their own isolated chat history
 - **Streaming responses** with typewriter effect
 - **Persistent chat sessions** with sidebar, pinning, folders, archiving, and multi-select bulk actions (archive, move, delete)
 - **Auto-summarization** - old messages are summarized automatically to keep context efficient
 - **Syntax highlighting & math** - code blocks highlighted via highlight.js, LaTeX equations rendered via KaTeX, and live artifact previews for HTML, SVG, React (JSX/TSX), and Mermaid diagrams
-- **Reasoning effort** - configurable reasoning level (`off` / `low` / `medium` / `high`) globally in Settings or per message via the ➕ tools menu / `/think-*` slash commands
-- **Reply versions, branching & quote-to-reply** - regenerate or edit messages while keeping previous versions (`‹ 1 / 2 ›`), branch from any reply into a new chat, or highlight text in a reply to quote it into the input
+- **Reasoning effort & generation parameters** - configurable reasoning level (`off` / `low` / `medium` / `high`) globally in Settings or per message via the ➕ tools menu / `/think-*` slash commands, plus optional `temperature`, `top_p`, and `max_tokens` per model preset
+- **Reply versions, continue, model badges, branching & quote-to-reply** - regenerate or edit messages while keeping previous versions (`‹ 1 / 2 ›`), continue interrupted or finished replies seamlessly, see which model produced each reply, branch from any reply into a new chat, or highlight text in a reply to quote it into the input
 - **Persistent citations** - web search links, RAG document passages, and tool calls stay attached as an expandable sources bar under each reply
 - **Agentic ReAct loop** - the model autonomously decides when and how often to call tools; it can chain multiple tool calls in a single turn (e.g. search → read page → run code → answer) up to a configurable step limit (`MAX_AGENT_STEPS`)
 - **Web search** - enable via the ➕ tools menu; the agent searches via DuckDuckGo and fetches URLs as needed - you control access, the model decides usage
 - **Code interpreter** - enable via the ➕ tools menu; the agent can write and execute code in isolated Docker containers (no network, memory/CPU limits); supported languages: Python, JavaScript, TypeScript (Deno), Bash, Ruby, PHP, Perl, Elixir, Lua, C, C++, Java, Go, Rust, C# (Mono) - Java class must be named `Main`
+- **Image generation** - enable via the ➕ tools menu (or `/image`); the agent can generate images via OpenAI Images (`gpt-image-1` / `dall-e-3`) or Gemini Imagen and display them inline with download support
 - **MCP servers** - enable individual connected servers via the ➕ tools menu; connect any [MCP](https://modelcontextprotocol.io) server (folder access, GitHub, email, calendar, …) as tools for the agent over stdio, HTTP, or SSE, with built-in OAuth sign-in for remote servers that need it, see [MCP Servers](#mcp-servers) below
 - **Voice input** - microphone button (Chrome / Edge only)
 - **Voice output** - play button under each reply, or the speaker button next to the mic to read replies aloud while they are generated; playback starts after the first sentence (powered by [edge-tts](https://github.com/rany2/edge-tts))
 - **Temporary chats** - toggle in the header on the start screen; not saved, not titled, and they neither use nor update the user's memory
-- **Export & share** - from a chat's ⋮ menu, download as Markdown or JSON, or create a public read-only link (`/s/<token>`) that signed-in users can copy and continue
+- **Import, export & share** - import AI Workspace JSON exports or ChatGPT `conversations.json` from the sidebar header; from a chat's ⋮ menu, download as Markdown or JSON, or create a public read-only link (`/s/<token>`) that signed-in users can copy and continue
 - **Full-text search & slash commands** - `Ctrl/⌘+K` searches chat titles and message contents with snippets; type `/` in the input to quickly pick saved prompts or toggle tools
 - **Keyboard shortcuts** - `Ctrl/⌘+K` search, `Ctrl/⌘+Shift+O` new chat, `Esc` stop generating, `Shift+Esc` focus the input, `Ctrl/⌘+/` show all shortcuts
-- **Document RAG** - upload `.txt`, `.md`, or `.pdf` files; the bot retrieves relevant passages automatically (requires Gemini API key for embeddings)
+- **Document RAG & direct code/data attachments** - upload `.txt`, `.md`, or `.pdf` files for automatic RAG retrieval (requires Gemini API key for embeddings), or attach up to 5 code/data files (`.py`, `.ts`, `.js`, `.json`, `.csv`, `.yaml`, `.sql`, `.log`, …) directly into the message context via 📎 or drag & drop
 - **Image input** - attach up to 6 images (PNG/JPEG/GIF/WebP) per message via the 📎 button, drag & drop, or pasting from the clipboard (`Ctrl/⌘+V`); sent to the model's native vision API (Gemini, OpenAI, Anthropic) and kept in the conversation history for follow-up questions
 - **Configurable system prompt** - via the ⚙️ settings button
 - **Token usage indicator** - ring graph next to the input bar (Gemini only)
