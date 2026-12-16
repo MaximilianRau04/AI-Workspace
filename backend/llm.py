@@ -1137,9 +1137,10 @@ def _stream_anthropic(
     if use_native:
         kwargs["thinking"] = {"type": "enabled", "budget_tokens": budget}
     else:
+        # Newer Claude models reject temperature and top_p together; temperature wins.
         if params.get("temperature") is not None:
             kwargs["temperature"] = params["temperature"]
-        if params.get("top_p") is not None:
+        elif params.get("top_p") is not None:
             kwargs["top_p"] = params["top_p"]
 
     tools = _tool_specs(web_search_enabled, code_interpreter, mcp_servers, image_generation)

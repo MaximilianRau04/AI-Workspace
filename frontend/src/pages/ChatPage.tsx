@@ -670,6 +670,8 @@ export default function ChatPage() {
         {
           partialReply: target.interrupted ? baseText : "",
           userMessage: target.interrupted ? target.userText : "",
+          images: target.interrupted ? target.images : [],
+          textFiles: target.interrupted ? target.attachments : [],
           webSearch,
           codeInterpreter,
           imageGeneration,

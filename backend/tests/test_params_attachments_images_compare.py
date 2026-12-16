@@ -180,3 +180,17 @@ def test_compare_uses_server_preset_and_saves_chat(authed_client, monkeypatch):
     assert saved.status_code == 200
     loaded = authed_client.get(f"/chats/{saved.json()['id']}").json()
     assert loaded["messages"][1]["model"] == "claude-sonnet"
+
+    # A turn whose reply failed (no assistant message) is dropped so pairs stay aligned.
+    gap = authed_client.post(
+        "/chats/compare/save",
+        json={
+            "messages": [
+                {"role": "user", "content": "first"},
+                {"role": "user", "content": "second"},
+                {"role": "assistant", "content": "answer"},
+            ],
+        },
+    )
+    msgs = authed_client.get(f"/chats/{gap.json()['id']}").json()["messages"]
+    assert [m["parts"][0] for m in msgs] == ["second", "answer"]

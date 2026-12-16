@@ -239,6 +239,8 @@ export function streamContinue(
   options: {
     partialReply?: string;
     userMessage?: string;
+    images?: string[];
+    textFiles?: TextAttachment[];
     webSearch?: boolean;
     codeInterpreter?: boolean;
     imageGeneration?: boolean;
@@ -250,6 +252,8 @@ export function streamContinue(
   const body: Record<string, unknown> = {
     partial_reply: options.partialReply ?? "",
     user_message: options.userMessage ?? "",
+    images: options.images ?? [],
+    text_files: options.textFiles ?? [],
     web_search: options.webSearch ?? false,
     code_interpreter: options.codeInterpreter ?? false,
     image_generation: options.imageGeneration ?? false,

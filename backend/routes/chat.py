@@ -53,21 +53,9 @@ class TextAttachment(BaseModel):
         return v
 
 
-class ChatBody(BaseModel):
-    message: str = ""
-    attached_file: Optional[str] = None
+class _UserAttachments(BaseModel):
     images: list[str] = []
     text_files: list[TextAttachment] = []
-    pair_index: Optional[int] = Field(None, ge=0)
-    web_search: bool = False
-    code_interpreter: bool = False
-    image_generation: bool = False
-    mcp_servers: list[str] = []
-    prompt_id: Optional[str] = None
-    reasoning_effort: Optional[Literal["off", "low", "medium", "high"]] = None
-    temperature: Optional[float] = Field(None, ge=0.0, le=2.0)
-    top_p: Optional[float] = Field(None, gt=0.0, le=1.0)
-    max_tokens: Optional[int] = Field(None, ge=1, le=200000)
 
     @field_validator("images")
     @classmethod
@@ -87,7 +75,24 @@ class ChatBody(BaseModel):
         return v
 
 
-class ContinueBody(BaseModel):
+class ChatBody(_UserAttachments):
+    message: str = ""
+    attached_file: Optional[str] = None
+    pair_index: Optional[int] = Field(None, ge=0)
+    web_search: bool = False
+    code_interpreter: bool = False
+    image_generation: bool = False
+    mcp_servers: list[str] = []
+    prompt_id: Optional[str] = None
+    reasoning_effort: Optional[Literal["off", "low", "medium", "high"]] = None
+    temperature: Optional[float] = Field(None, ge=0.0, le=2.0)
+    top_p: Optional[float] = Field(None, gt=0.0, le=1.0)
+    max_tokens: Optional[int] = Field(None, ge=1, le=200000)
+
+
+class ContinueBody(_UserAttachments):
+    """images/text_files belong to user_message when continuing an unsaved interrupted reply."""
+
     partial_reply: str = ""
     user_message: str = ""
     web_search: bool = False
@@ -327,20 +332,21 @@ async def save_compare_chat(
 ):
     """Promote one column of a side-by-side comparison into a regular saved chat."""
     user_id = current_user["user_id"]
+    # Keep only complete user/model pairs: the UI addresses messages as pairs (index * 2).
     msgs: list[MessageSchema] = []
+    pending_user: str | None = None
     for m in body.messages:
         if not isinstance(m, dict):
             continue
-        role = "model" if m.get("role") in ("assistant", "model") else "user"
         content = m.get("content")
-        if isinstance(content, str) and content.strip():
-            msgs.append(
-                MessageSchema(
-                    role=role,
-                    parts=[content],
-                    model=body.model if role == "model" else "",
-                )
-            )
+        if not isinstance(content, str) or not content.strip():
+            continue
+        if m.get("role") not in ("assistant", "model"):
+            pending_user = content
+        elif pending_user is not None:
+            msgs.append(MessageSchema(role="user", parts=[pending_user]))
+            msgs.append(MessageSchema(role="model", parts=[content], model=body.model))
+            pending_user = None
     if not msgs:
         raise HTTPException(status_code=400, detail="No messages to save")
     sess = chat_service.create_session(user_id)
@@ -900,23 +906,32 @@ async def continue_message(
 
     partial = body.partial_reply
     unsaved_user = body.user_message.strip()
-    is_unsaved_interrupted = bool(partial and unsaved_user) and (
-        not sess.messages
-        or sess.messages[-1].role != "model"
-        or sess.messages[-1].parts[0] != partial
+    last = sess.messages[-1] if sess.messages else None
+    # A stopped continue of a saved reply sends saved text + new partial text: extend it in place.
+    extends_saved = (
+        bool(partial)
+        and last is not None
+        and last.role == "model"
+        and len(sess.messages) >= 2
+        and sess.messages[-2].parts[0].strip() == unsaved_user
+        and partial.startswith(last.parts[0])
     )
+    is_unsaved_interrupted = bool(partial and unsaved_user) and not extends_saved
+    user_attachments = [a.model_dump() for a in body.text_files]
     if is_unsaved_interrupted:
         base_messages = [
             *sess.messages,
-            MessageSchema(role="user", parts=[unsaved_user]),
+            MessageSchema(
+                role="user", parts=[unsaved_user], images=body.images, attachments=user_attachments
+            ),
             MessageSchema(role="model", parts=[partial]),
         ]
         existing_reply = partial
     else:
-        if not sess.messages or sess.messages[-1].role != "model":
+        if last is None or last.role != "model":
             raise HTTPException(status_code=400, detail="No assistant reply to continue")
-        base_messages = list(sess.messages)
-        existing_reply = sess.messages[-1].parts[0]
+        existing_reply = partial if extends_saved else last.parts[0]
+        base_messages = [*sess.messages[:-1], last.model_copy(update={"parts": [existing_reply]})]
 
     def sync_continue():
         continuation = ""
@@ -987,7 +1002,14 @@ async def continue_message(
         combined_reply = existing_reply + continuation
         if is_unsaved_interrupted:
             is_first = len(sess.messages) == 0
-            sess.messages.append(MessageSchema(role="user", parts=[unsaved_user]))
+            sess.messages.append(
+                MessageSchema(
+                    role="user",
+                    parts=[unsaved_user],
+                    images=body.images,
+                    attachments=user_attachments,
+                )
+            )
             sess.messages.append(
                 MessageSchema(
                     role="model",

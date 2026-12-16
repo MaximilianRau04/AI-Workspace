@@ -76,3 +76,46 @@ def test_continue_handles_unsaved_interrupted_reply_and_empty_chat(authed_client
         "Here is the rest of answer.",
     ]
     assert loaded["messages"][1]["model"] == "gemini-2.5-flash"
+
+
+def test_stopped_continue_of_saved_reply_extends_it_without_duplicate(authed_client, monkeypatch):
+    monkeypatch.setattr(llm, "load_config", lambda: {**llm.DEFAULTS, "model": "gpt-4o"})
+    replies = iter(["Saved part.", " end."])
+    monkeypatch.setattr(llm, "stream_chat", lambda *a, **k: iter([next(replies)]))
+    monkeypatch.setattr(llm, "generate_text", lambda p: "T")
+    monkeypatch.setattr(rag, "retrieve", lambda *a, **k: "")
+
+    chat_id = authed_client.post("/chats").json()["id"]
+    authed_client.post(f"/chats/{chat_id}/messages", json={"message": "Go"})
+    # UI stopped a continue: it now holds saved text plus unsaved streamed text.
+    cont = authed_client.post(
+        f"/chats/{chat_id}/continue",
+        json={"user_message": "Go", "partial_reply": "Saved part. More"},
+    )
+    assert cont.status_code == 200
+
+    loaded = authed_client.get(f"/chats/{chat_id}").json()
+    assert [m["parts"][0] for m in loaded["messages"]] == ["Go", "Saved part. More end."]
+
+
+def test_continue_unsaved_interrupted_keeps_user_images(authed_client, monkeypatch):
+    monkeypatch.setattr(llm, "load_config", lambda: {**llm.DEFAULTS, "model": "gpt-4o"})
+    monkeypatch.setattr(llm, "stream_chat", lambda *a, **k: iter([" more"]))
+    monkeypatch.setattr(llm, "generate_text", lambda p: "T")
+
+    img = "data:image/png;base64,iVBORw0KGgo="
+    chat_id = authed_client.post("/chats").json()["id"]
+    cont = authed_client.post(
+        f"/chats/{chat_id}/continue",
+        json={
+            "user_message": "What is this?",
+            "partial_reply": "It is",
+            "images": [img],
+            "text_files": [{"name": "a.py", "content": "x = 1"}],
+        },
+    )
+    assert cont.status_code == 200
+
+    user_msg = authed_client.get(f"/chats/{chat_id}").json()["messages"][0]
+    assert user_msg["images"] == [img]
+    assert user_msg["attachments"] == [{"name": "a.py", "content": "x = 1"}]

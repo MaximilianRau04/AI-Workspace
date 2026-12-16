@@ -815,7 +815,7 @@ export default function MessagePair({
                 title="Regenerate"
                 onClick={handleRetry}
               />
-              {onContinue && (interrupted || isLast) && botText && (
+              {onContinue && isLast && botText && (
                 <button
                   type="button"
                   onClick={() => onContinue(pairIndex)}

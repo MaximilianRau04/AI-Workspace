@@ -1,5 +1,7 @@
 import { useRef, useCallback } from "react";
 import { streamContinue, streamMessage } from "../api/chats";
+
+type ContinueOptions = Parameters<typeof streamContinue>[2];
 import type {
   CodeResult,
   TokenUsage,
@@ -62,16 +64,7 @@ export function useStream(): {
   continueStream: (
     chatId: string,
     callbacks: StreamCallbacks,
-    options?: {
-      partialReply?: string;
-      userMessage?: string;
-      webSearch?: boolean;
-      codeInterpreter?: boolean;
-      imageGeneration?: boolean;
-      mcpServers?: string[];
-      promptId?: string | null;
-      reasoningEffort?: ReasoningEffort | null;
-    },
+    options?: ContinueOptions,
   ) => Promise<void>;
   abort: () => void;
 } {
@@ -317,16 +310,7 @@ export function useStream(): {
     async (
       chatId: string,
       callbacks: StreamCallbacks,
-      options?: {
-        partialReply?: string;
-        userMessage?: string;
-        webSearch?: boolean;
-        codeInterpreter?: boolean;
-        imageGeneration?: boolean;
-        mcpServers?: string[];
-        promptId?: string | null;
-        reasoningEffort?: ReasoningEffort | null;
-      },
+      options?: ContinueOptions,
     ): Promise<void> => {
       await consume(
         (signal) => streamContinue(chatId, signal, options),
