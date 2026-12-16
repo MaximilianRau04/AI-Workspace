@@ -165,7 +165,21 @@ export default function SharedChatPage() {
                   </div>
                 </div>
               ) : (
-                <Markdown key={i} text={m.content} />
+                <div key={i} className="flex flex-col gap-3">
+                  {m.content && <Markdown text={m.content} />}
+                  {m.images.length > 0 && (
+                    <div className="flex flex-wrap gap-3">
+                      {m.images.map((src, j) => (
+                        <img
+                          key={j}
+                          src={src}
+                          alt={`Generated image ${j + 1}`}
+                          className="max-w-[420px] max-h-[420px] rounded-[0.8rem] border border-border object-contain"
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
               ),
             )}
 

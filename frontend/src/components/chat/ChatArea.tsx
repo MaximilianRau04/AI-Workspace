@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import MessagePair from "./MessagePair";
-import type { ChatPair, StreamError, VersionInfo } from "../../types";
+import type {
+  ChatPair,
+  StreamError,
+  TextAttachment,
+  VersionInfo,
+} from "../../types";
 
 function ChatSkeleton() {
   return (
@@ -32,13 +37,16 @@ interface ChatAreaProps {
     text: string,
     images: string[],
     attachedFile: string | null,
+    attachments: TextAttachment[],
   ) => void;
   onEdit: (
     pairIndex: number,
     newText: string,
     images: string[],
     attachedFile: string | null,
+    attachments: TextAttachment[],
   ) => void;
+  onContinue?: (pairIndex: number) => void;
   errorMessages: StreamError[];
   onSpeak: (id: number, text: string) => void;
   speakingId: number | null;
@@ -54,6 +62,7 @@ export default function ChatArea({
   loading,
   onRetry,
   onEdit,
+  onContinue,
   errorMessages,
   onSpeak,
   speakingId,
@@ -113,14 +122,18 @@ export default function ChatArea({
           <ChatSkeleton />
         ) : (
           <>
-            {pairs.map((pair) => (
+            {pairs.map((pair, idx) => (
               <MessagePair
                 key={pair.pairIndex}
                 pairIndex={pair.pairIndex}
                 userText={pair.userText}
                 attachedFile={pair.attachedFile}
                 images={pair.images}
+                attachments={pair.attachments}
                 botText={pair.botText}
+                botImages={pair.botImages}
+                model={pair.model}
+                isLast={idx === pairs.length - 1}
                 isStreaming={pair.isStreaming}
                 interrupted={pair.interrupted}
                 thinkingText={pair.thinkingText}
@@ -134,6 +147,7 @@ export default function ChatArea({
                 onQuote={onQuote}
                 onRetry={onRetry}
                 onEdit={onEdit}
+                onContinue={onContinue}
                 onSpeak={onSpeak}
                 speaking={speakingId === pair.pairIndex}
                 onFork={onFork}

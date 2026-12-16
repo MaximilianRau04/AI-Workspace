@@ -23,6 +23,9 @@ export async function saveModel(entry: {
   base_url: string;
   reasoning: boolean;
   reasoning_effort?: "off" | "low" | "medium" | "high";
+  temperature?: number | null;
+  top_p?: number | null;
+  max_tokens?: number | null;
 }): Promise<Record<string, unknown>> {
   const res = await fetch("/config/model", {
     method: "POST",

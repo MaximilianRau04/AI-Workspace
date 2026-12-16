@@ -124,6 +124,9 @@ export default function SettingsModal({
   const [baseUrl, setBaseUrl] = useState("");
   const [reasoningEffort, setReasoningEffort] =
     useState<ReasoningEffort>("off");
+  const [temperature, setTemperature] = useState("");
+  const [topP, setTopP] = useState("");
+  const [maxTokens, setMaxTokens] = useState("");
   const [sttBackend, setSttBackend] = useState("google");
   const [streamDelay, setStreamDelay] = useState<string>(
     () => localStorage.getItem("streamDelay") ?? "8",
@@ -167,6 +170,17 @@ export default function SettingsModal({
       setBaseUrl(m.base_url || "");
       setReasoningEffort(
         m.reasoning_effort ?? (m.reasoning ? "medium" : "off"),
+      );
+      setTemperature(
+        m.temperature !== null && m.temperature !== undefined
+          ? String(m.temperature)
+          : "",
+      );
+      setTopP(m.top_p !== null && m.top_p !== undefined ? String(m.top_p) : "");
+      setMaxTokens(
+        m.max_tokens !== null && m.max_tokens !== undefined
+          ? String(m.max_tokens)
+          : "",
       );
       setSuggestions(MODEL_LISTS[m.provider || "gemini"] || []);
       setSttBackend(data.stt_backend || "google");
@@ -266,6 +280,12 @@ export default function SettingsModal({
     const resolvedApiKey =
       apiKey.trim() || existingPreset?.api_key || config?.model?.api_key || "";
 
+    const parsedTemp =
+      temperature.trim() === "" ? null : Number(temperature.trim());
+    const parsedTopP = topP.trim() === "" ? null : Number(topP.trim());
+    const parsedMaxTokens =
+      maxTokens.trim() === "" ? null : parseInt(maxTokens.trim(), 10);
+
     const entry: Preset = {
       id: `${provider}::${modelName.trim()}`,
       provider,
@@ -274,6 +294,14 @@ export default function SettingsModal({
       base_url: baseUrl.trim(),
       reasoning: reasoningEffort !== "off",
       reasoning_effort: reasoningEffort,
+      temperature:
+        parsedTemp !== null && Number.isFinite(parsedTemp) ? parsedTemp : null,
+      top_p:
+        parsedTopP !== null && Number.isFinite(parsedTopP) ? parsedTopP : null,
+      max_tokens:
+        parsedMaxTokens !== null && Number.isFinite(parsedMaxTokens)
+          ? parsedMaxTokens
+          : null,
     };
 
     await saveModel(entry);
@@ -606,6 +634,62 @@ export default function SettingsModal({
                         </button>
                       ),
                     )}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <label className={labelCls}>
+                    Generation parameters{" "}
+                    <span className="font-normal text-[#555] text-[0.75rem]">
+                      (optional — leave blank for provider defaults)
+                    </span>
+                  </label>
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[0.72rem] text-txt-dim">
+                        Temperature (0–2)
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={2}
+                        step={0.1}
+                        value={temperature}
+                        onChange={(e) => setTemperature(e.target.value)}
+                        placeholder="Default"
+                        className={inputCls}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[0.72rem] text-txt-dim">
+                        Top-P (0–1)
+                      </span>
+                      <input
+                        type="number"
+                        min={0.01}
+                        max={1}
+                        step={0.05}
+                        value={topP}
+                        onChange={(e) => setTopP(e.target.value)}
+                        placeholder="Default"
+                        className={inputCls}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[0.72rem] text-txt-dim">
+                        Max tokens
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={200000}
+                        step={256}
+                        value={maxTokens}
+                        onChange={(e) => setMaxTokens(e.target.value)}
+                        placeholder="Default"
+                        className={inputCls}
+                      />
+                    </div>
                   </div>
                 </div>
               </div>

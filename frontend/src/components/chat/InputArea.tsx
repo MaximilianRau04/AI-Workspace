@@ -3,6 +3,7 @@ import type {
   McpServer,
   Prompt,
   ReasoningEffort,
+  TextAttachment,
   TokenUsage,
 } from "../../types";
 import ToolsMenu from "./ToolsMenu";
@@ -23,8 +24,10 @@ interface InputAreaProps {
   pendingFile: string | null;
   onRemoveFile: () => void;
   pendingImages: PendingImage[];
+  pendingTextFiles: TextAttachment[];
   onAttachFiles: (files: FileList | File[]) => void;
   onRemoveImage: (index: number) => void;
+  onRemoveTextFile: (index: number) => void;
   isRecording: boolean;
   onToggleRecording: (fill?: (text: string) => void) => void;
   tokenUsage: TokenUsage | null;
@@ -32,6 +35,8 @@ interface InputAreaProps {
   onToggleWebSearch: () => void;
   codeInterpreter: boolean;
   onToggleCodeInterpreter: () => void;
+  imageGeneration: boolean;
+  onToggleImageGeneration: () => void;
   reasoningEffort: ReasoningEffort | null;
   onSelectReasoningEffort: (effort: ReasoningEffort | null) => void;
   mcpServers: McpServer[];
@@ -169,8 +174,10 @@ export default function InputArea({
   pendingFile,
   onRemoveFile,
   pendingImages,
+  pendingTextFiles,
   onAttachFiles,
   onRemoveImage,
+  onRemoveTextFile,
   isRecording,
   onToggleRecording,
   tokenUsage,
@@ -178,6 +185,8 @@ export default function InputArea({
   onToggleWebSearch,
   codeInterpreter,
   onToggleCodeInterpreter,
+  imageGeneration,
+  onToggleImageGeneration,
   reasoningEffort,
   onSelectReasoningEffort,
   mcpServers,
@@ -221,6 +230,13 @@ export default function InputArea({
             description: "Toggle code interpreter",
             badge: codeInterpreter ? "On" : "Off",
             run: onToggleCodeInterpreter,
+          },
+          {
+            id: "tool:image",
+            command: "/image",
+            description: "Toggle image generation",
+            badge: imageGeneration ? "On" : "Off",
+            run: onToggleImageGeneration,
           },
           {
             id: "tool:read",
@@ -464,6 +480,37 @@ export default function InputArea({
         </div>
       )}
 
+      {/* Inline code / data file chips */}
+      {pendingTextFiles.length > 0 && (
+        <div className="flex items-center gap-2 pb-[0.4rem] flex-wrap">
+          {pendingTextFiles.map((file, i) => {
+            const lines = file.content ? file.content.split("\n").length : 0;
+            return (
+              <span
+                key={`${file.name}-${i}`}
+                className="inline-flex items-center gap-[0.45rem] bg-bg-muted border border-border rounded-[0.65rem] px-[0.65rem] py-[0.3rem] text-[0.78rem] text-txt-primary max-w-[260px]"
+              >
+                <span className="truncate font-mono text-[0.76rem]">
+                  {file.name}
+                </span>
+                <span className="text-[0.68rem] text-txt-dim flex-shrink-0 tabular-nums">
+                  {lines}L
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onRemoveTextFile(i)}
+                  title="Remove"
+                  aria-label={`Remove ${file.name}`}
+                  className="bg-transparent border-none text-txt-dim hover:text-txt-primary cursor-pointer p-0 leading-none flex items-center"
+                >
+                  ×
+                </button>
+              </span>
+            );
+          })}
+        </div>
+      )}
+
       {/* Attachment chip */}
       {pendingFile && (
         <div className="flex items-center gap-2 pb-[0.4rem]">
@@ -569,18 +616,20 @@ export default function InputArea({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".txt,.md,.pdf,image/png,image/jpeg,image/gif,image/webp"
+            accept=".txt,.md,.pdf,.py,.js,.jsx,.ts,.tsx,.mjs,.cjs,.json,.csv,.tsv,.yaml,.yml,.toml,.xml,.html,.htm,.css,.scss,.sql,.sh,.bash,.zsh,.log,.ini,.cfg,.conf,.java,.c,.cc,.cpp,.h,.hpp,.cs,.go,.rs,.rb,.php,.swift,.kt,.r,image/png,image/jpeg,image/gif,image/webp"
             multiple
             className="hidden"
             onChange={handleFileChange}
           />
 
-          {/* Web search / Code interpreter / MCP servers */}
+          {/* Web search / Code interpreter / Image generation / MCP servers */}
           <ToolsMenu
             webSearch={webSearch}
             onToggleWebSearch={onToggleWebSearch}
             codeInterpreter={codeInterpreter}
             onToggleCodeInterpreter={onToggleCodeInterpreter}
+            imageGeneration={imageGeneration}
+            onToggleImageGeneration={onToggleImageGeneration}
             reasoningEffort={reasoningEffort}
             onSelectReasoningEffort={onSelectReasoningEffort}
             mcpServers={mcpServers}

@@ -23,6 +23,7 @@ import type {
   McpServer,
   Prompt,
   ReasoningEffort,
+  TextAttachment,
   VersionInfo,
 } from "../types";
 
@@ -59,6 +60,50 @@ function loadStoredMcpServerIds(): string[] {
 }
 
 const ALLOWED_EXTS = [".txt", ".md", ".pdf"];
+const MAX_TEXT_FILES = 5;
+const MAX_TEXT_FILE_CHARS = 100_000;
+const INLINE_CODE_EXTS = new Set([
+  ".py",
+  ".js",
+  ".jsx",
+  ".ts",
+  ".tsx",
+  ".mjs",
+  ".cjs",
+  ".json",
+  ".csv",
+  ".tsv",
+  ".yaml",
+  ".yml",
+  ".toml",
+  ".xml",
+  ".html",
+  ".htm",
+  ".css",
+  ".scss",
+  ".sql",
+  ".sh",
+  ".bash",
+  ".zsh",
+  ".log",
+  ".ini",
+  ".cfg",
+  ".conf",
+  ".java",
+  ".c",
+  ".cc",
+  ".cpp",
+  ".h",
+  ".hpp",
+  ".cs",
+  ".go",
+  ".rs",
+  ".rb",
+  ".php",
+  ".swift",
+  ".kt",
+  ".r",
+]);
 
 export default function ChatPage() {
   const { sessionId } = useParams<{ sessionId: string }>();
@@ -78,6 +123,9 @@ export default function ChatPage() {
   const [tokenUsage, setTokenUsage] = useState<TokenUsage | null>(null);
   const [pendingFile, setPendingFile] = useState<string | null>(null);
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
+  const [pendingTextFiles, setPendingTextFiles] = useState<TextAttachment[]>(
+    [],
+  );
   const [errorMessages, setErrorMessages] = useState<StreamError[]>([]);
   const [restoredDraft, setRestoredDraft] = useState<{
     text: string;
@@ -110,6 +158,9 @@ export default function ChatPage() {
   const [codeInterpreter, setCodeInterpreter] = useState<boolean>(
     () => localStorage.getItem("codeInterpreter") === "true",
   );
+  const [imageGeneration, setImageGeneration] = useState<boolean>(
+    () => localStorage.getItem("imageGeneration") === "true",
+  );
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
   const [mcpServerIds, setMcpServerIds] = useState<string[]>(
     loadStoredMcpServerIds,
@@ -129,7 +180,7 @@ export default function ChatPage() {
   const dragCounterRef = useRef<number>(0);
   const loadedSessionRef = useRef<string | null>(null);
 
-  const { stream, abort } = useStream();
+  const { stream, continueStream, abort } = useStream();
   const {
     speakingId,
     speak,
@@ -208,7 +259,10 @@ export default function ChatPage() {
         userText: userMsg?.parts?.[0] || "",
         attachedFile: null,
         images: userMsg?.images || [],
+        attachments: userMsg?.attachments || [],
         botText: botMsg?.parts?.[0] || "",
+        botImages: botMsg?.images || [],
+        model: botMsg?.model || "",
         isStreaming: false,
         interrupted: false,
         thinkingText: "",
@@ -248,6 +302,7 @@ export default function ChatPage() {
       editingIndex: number | null = null,
       existingImages?: string[],
       existingFile?: string | null,
+      existingAttachments?: TextAttachment[],
     ): Promise<void> => {
       if (!text.trim()) return;
 
@@ -295,6 +350,11 @@ export default function ChatPage() {
         : pendingImages.map((img) => img.dataUrl);
       if (!isEdit && imagesForSend.length) setPendingImages([]);
 
+      const attachmentsForSend = isEdit
+        ? (existingAttachments ?? [])
+        : pendingTextFiles;
+      if (!isEdit && attachmentsForSend.length) setPendingTextFiles([]);
+
       const newPairIdx = pairCounterRef.current;
       pairCounterRef.current = newPairIdx + 1;
 
@@ -303,7 +363,10 @@ export default function ChatPage() {
         userText: text,
         attachedFile: fileForSend,
         images: imagesForSend,
+        attachments: attachmentsForSend,
         botText: "",
+        botImages: [],
+        model: "",
         isStreaming: true,
         interrupted: false,
         thinkingText: "",
@@ -382,6 +445,27 @@ export default function ChatPage() {
               ),
             );
           },
+          onImage: (img) => {
+            setPairs((prev) =>
+              prev.map((p) =>
+                p.pairIndex === newPairIdx
+                  ? {
+                      ...p,
+                      botImages: [...p.botImages, img.data_url],
+                      searchQuery: null,
+                    }
+                  : p,
+              ),
+            );
+          },
+          onMeta: (meta) => {
+            if (!meta.model) return;
+            setPairs((prev) =>
+              prev.map((p) =>
+                p.pairIndex === newPairIdx ? { ...p, model: meta.model } : p,
+              ),
+            );
+          },
           onSources: (sources) => {
             setPairs((prev) =>
               prev.map((p) =>
@@ -430,6 +514,8 @@ export default function ChatPage() {
         mcpServerIds,
         selectedPromptId,
         reasoningEffort,
+        imageGeneration,
+        attachmentsForSend,
       );
 
       if (streamingPairRef.current === newPairIdx) {
@@ -441,8 +527,10 @@ export default function ChatPage() {
       currentSessionId,
       pendingFile,
       pendingImages,
+      pendingTextFiles,
       selectedPromptId,
       reasoningEffort,
+      imageGeneration,
       temporaryMode,
       autoRead,
       startSpeaking,
@@ -463,8 +551,9 @@ export default function ChatPage() {
       text: string,
       images: string[],
       attachedFile: string | null,
+      attachments: TextAttachment[],
     ) => {
-      void handleSend(text, pairIndex, images, attachedFile);
+      void handleSend(text, pairIndex, images, attachedFile, attachments);
     },
     [handleSend],
   );
@@ -475,10 +564,142 @@ export default function ChatPage() {
       newText: string,
       images: string[],
       attachedFile: string | null,
+      attachments: TextAttachment[],
     ) => {
-      void handleSend(newText, pairIndex, images, attachedFile);
+      void handleSend(newText, pairIndex, images, attachedFile, attachments);
     },
     [handleSend],
+  );
+
+  const handleContinue = useCallback(
+    async (pairIndex: number) => {
+      if (!currentSessionId || streamingPairRef.current !== null) return;
+      const target = pairs.find((p) => p.pairIndex === pairIndex);
+      if (!target) return;
+      const baseText = target.botText;
+
+      streamingPairRef.current = pairIndex;
+      setIsStreaming(true);
+      setErrorMessages([]);
+      setPairs((prev) =>
+        prev.map((p) =>
+          p.pairIndex === pairIndex
+            ? { ...p, isStreaming: true, interrupted: false }
+            : p,
+        ),
+      );
+      if (autoRead) {
+        startSpeaking(pairIndex);
+      }
+
+      await continueStream(
+        currentSessionId,
+        {
+          onChunk: (_char, added) => {
+            feedSpeech(pairIndex, added);
+            setPairs((prev) =>
+              prev.map((p) =>
+                p.pairIndex === pairIndex
+                  ? { ...p, botText: baseText + added }
+                  : p,
+              ),
+            );
+          },
+          onImage: (img) => {
+            setPairs((prev) =>
+              prev.map((p) =>
+                p.pairIndex === pairIndex
+                  ? { ...p, botImages: [...p.botImages, img.data_url] }
+                  : p,
+              ),
+            );
+          },
+          onMeta: (meta) => {
+            if (!meta.model) return;
+            setPairs((prev) =>
+              prev.map((p) =>
+                p.pairIndex === pairIndex ? { ...p, model: meta.model } : p,
+              ),
+            );
+          },
+          onSources: (sources) => {
+            setPairs((prev) =>
+              prev.map((p) =>
+                p.pairIndex === pairIndex ? { ...p, sources } : p,
+              ),
+            );
+          },
+          onVersions: (versions) => setVersionInfo(versions),
+          onUsage: (payload) =>
+            setTokenUsage({ prompt: payload.prompt, reply: payload.reply }),
+          onTitle: () => {
+            void refreshSessions();
+          },
+          onDone: (added) => {
+            feedSpeech(pairIndex, added, true);
+            setPairs((prev) =>
+              prev.map((p) =>
+                p.pairIndex === pairIndex
+                  ? {
+                      ...p,
+                      botText: baseText + added,
+                      isStreaming: false,
+                      interrupted: false,
+                    }
+                  : p,
+              ),
+            );
+            void refreshSessions();
+          },
+          onError: (payload) => {
+            stopSpeaking(pairIndex);
+            setPairs((prev) =>
+              prev.map((p) =>
+                p.pairIndex === pairIndex
+                  ? {
+                      ...p,
+                      isStreaming: false,
+                      interrupted: target.interrupted,
+                    }
+                  : p,
+              ),
+            );
+            setErrorMessages((prev) => [...prev, payload]);
+          },
+        },
+        {
+          partialReply: target.interrupted ? baseText : "",
+          userMessage: target.interrupted ? target.userText : "",
+          webSearch,
+          codeInterpreter,
+          imageGeneration,
+          mcpServers: mcpServerIds,
+          promptId: selectedPromptId,
+          reasoningEffort,
+        },
+      );
+
+      if (streamingPairRef.current === pairIndex) {
+        setIsStreaming(false);
+        streamingPairRef.current = null;
+      }
+    },
+    [
+      currentSessionId,
+      pairs,
+      autoRead,
+      startSpeaking,
+      feedSpeech,
+      stopSpeaking,
+      continueStream,
+      webSearch,
+      codeInterpreter,
+      imageGeneration,
+      mcpServerIds,
+      selectedPromptId,
+      reasoningEffort,
+      refreshSessions,
+    ],
   );
 
   const handleFork = useCallback(
@@ -617,9 +838,23 @@ export default function ChatPage() {
       .filter((f) => ALLOWED_IMAGE_TYPES.includes(f.type))
       .slice(0, Math.max(0, MAX_IMAGES - pendingImages.length));
     const doc = all.find((f) => {
-      const ext = f.name.slice(f.name.lastIndexOf(".")).toLowerCase();
+      const ext = f.name.includes(".")
+        ? f.name.slice(f.name.lastIndexOf(".")).toLowerCase()
+        : "";
       return ALLOWED_EXTS.includes(ext);
     });
+    const codeFiles = all
+      .filter((f) => {
+        if (ALLOWED_IMAGE_TYPES.includes(f.type)) return false;
+        const ext = f.name.includes(".")
+          ? f.name.slice(f.name.lastIndexOf(".")).toLowerCase()
+          : "";
+        return (
+          INLINE_CODE_EXTS.has(ext) ||
+          (!ALLOWED_EXTS.includes(ext) && f.type.startsWith("text/"))
+        );
+      })
+      .slice(0, Math.max(0, MAX_TEXT_FILES - pendingTextFiles.length));
 
     if (images.length) {
       const loaded = await Promise.all(
@@ -630,11 +865,35 @@ export default function ChatPage() {
       );
       setPendingImages((prev) => [...prev, ...loaded]);
     }
+    if (codeFiles.length) {
+      const loadedTexts: TextAttachment[] = [];
+      for (const file of codeFiles) {
+        const content = await file.text();
+        if (content.length > MAX_TEXT_FILE_CHARS) {
+          setErrorMessages([
+            {
+              type: "error",
+              title: "File too large",
+              detail: `${file.name} exceeds the ${MAX_TEXT_FILE_CHARS.toLocaleString("en")}-character limit for direct attachments.`,
+            },
+          ]);
+          continue;
+        }
+        loadedTexts.push({ name: file.name, content });
+      }
+      if (loadedTexts.length) {
+        setPendingTextFiles((prev) => [...prev, ...loadedTexts]);
+      }
+    }
     if (doc) await handleAttachDoc(doc);
   }
 
   function handleRemoveImage(index: number): void {
     setPendingImages((prev) => prev.filter((_, i) => i !== index));
+  }
+
+  function handleRemoveTextFile(index: number): void {
+    setPendingTextFiles((prev) => prev.filter((_, i) => i !== index));
   }
 
   // ── Drag & drop ───────────────────────────────────────────────────────────────
@@ -716,6 +975,9 @@ export default function ChatPage() {
               loading={loading}
               onRetry={handleRetry}
               onEdit={handleEdit}
+              onContinue={(pairIdx) => {
+                void handleContinue(pairIdx);
+              }}
               errorMessages={errorMessages}
               onSpeak={speak}
               speakingId={speakingId}
@@ -750,10 +1012,12 @@ export default function ChatPage() {
               void handleRemoveFile();
             }}
             pendingImages={pendingImages}
+            pendingTextFiles={pendingTextFiles}
             onAttachFiles={(files) => {
               void handleAttachFiles(files);
             }}
             onRemoveImage={handleRemoveImage}
+            onRemoveTextFile={handleRemoveTextFile}
             isRecording={isRecording}
             autoRead={autoRead}
             onToggleAutoRead={() => {
@@ -784,6 +1048,14 @@ export default function ChatPage() {
               setCodeInterpreter((prev) => {
                 const next = !prev;
                 localStorage.setItem("codeInterpreter", String(next));
+                return next;
+              });
+            }}
+            imageGeneration={imageGeneration}
+            onToggleImageGeneration={() => {
+              setImageGeneration((prev) => {
+                const next = !prev;
+                localStorage.setItem("imageGeneration", String(next));
                 return next;
               });
             }}

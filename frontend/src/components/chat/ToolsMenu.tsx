@@ -6,6 +6,8 @@ interface ToolsMenuProps {
   onToggleWebSearch: () => void;
   codeInterpreter: boolean;
   onToggleCodeInterpreter: () => void;
+  imageGeneration: boolean;
+  onToggleImageGeneration: () => void;
   reasoningEffort: ReasoningEffort | null;
   onSelectReasoningEffort: (effort: ReasoningEffort | null) => void;
   mcpServers: McpServer[];
@@ -157,6 +159,25 @@ function BrainIcon() {
   );
 }
 
+function ImageIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+      <circle cx="8.5" cy="8.5" r="1.5" />
+      <polyline points="21 15 16 10 5 21" />
+    </svg>
+  );
+}
+
 const itemCls =
   "w-full flex items-center gap-[0.6rem] px-3 py-[0.5rem] text-[0.85rem] text-txt-primary bg-transparent border-none cursor-pointer hover:bg-bg-muted transition-colors text-left";
 
@@ -165,6 +186,8 @@ export default function ToolsMenu({
   onToggleWebSearch,
   codeInterpreter,
   onToggleCodeInterpreter,
+  imageGeneration,
+  onToggleImageGeneration,
   reasoningEffort,
   onSelectReasoningEffort,
   mcpServers,
@@ -199,6 +222,7 @@ export default function ToolsMenu({
   const anyActive =
     webSearch ||
     codeInterpreter ||
+    imageGeneration ||
     reasoningEffort !== null ||
     enabledMcpServerIds.length > 0 ||
     !!selectedPromptId;
@@ -233,6 +257,16 @@ export default function ToolsMenu({
             <TerminalIcon />
             <span className="flex-1">Code interpreter</span>
             {codeInterpreter && <CheckIcon />}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleImageGeneration}
+            className={itemCls}
+          >
+            <ImageIcon />
+            <span className="flex-1">Image generation</span>
+            {imageGeneration && <CheckIcon />}
           </button>
 
           <button

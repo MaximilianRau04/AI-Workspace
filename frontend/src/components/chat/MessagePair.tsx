@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { renderMarkdown, decorateCodeBlocks } from "../../utils/markdown";
-import type { CodeResult, SourceItem, VersionInfo } from "../../types";
+import type {
+  CodeResult,
+  SourceItem,
+  TextAttachment,
+  VersionInfo,
+} from "../../types";
 
 // ── Attachment chip inside user message ──────────────────────────────────────
 interface AttachmentChipProps {
@@ -525,7 +530,11 @@ interface MessagePairProps {
   userText: string;
   attachedFile: string | null;
   images: string[];
+  attachments: TextAttachment[];
   botText: string;
+  botImages: string[];
+  model?: string;
+  isLast?: boolean;
   isStreaming: boolean;
   interrupted: boolean;
   thinkingText: string;
@@ -542,13 +551,16 @@ interface MessagePairProps {
     text: string,
     images: string[],
     attachedFile: string | null,
+    attachments: TextAttachment[],
   ) => void;
   onEdit: (
     pairIndex: number,
     newText: string,
     images: string[],
     attachedFile: string | null,
+    attachments: TextAttachment[],
   ) => void;
+  onContinue?: (pairIndex: number) => void;
   onSpeak: (id: number, text: string) => void;
   speaking: boolean;
   onFork?: (pairIndex: number) => void;
@@ -560,7 +572,11 @@ export default function MessagePair({
   userText,
   attachedFile,
   images,
+  attachments,
   botText,
+  botImages,
+  model,
+  isLast = false,
   isStreaming,
   interrupted,
   thinkingText,
@@ -574,6 +590,7 @@ export default function MessagePair({
   onQuote,
   onRetry,
   onEdit,
+  onContinue,
   onSpeak,
   speaking,
   onFork,
@@ -627,14 +644,14 @@ export default function MessagePair({
   }
 
   function handleRetry() {
-    onRetry(pairIndex, userText, images, attachedFile);
+    onRetry(pairIndex, userText, images, attachedFile, attachments);
   }
   function handleEdit() {
     setEditing(true);
   }
   function handleEditSave(newText: string) {
     setEditing(false);
-    if (newText) onEdit(pairIndex, newText, images, attachedFile);
+    if (newText) onEdit(pairIndex, newText, images, attachedFile, attachments);
   }
 
   return (
@@ -642,6 +659,13 @@ export default function MessagePair({
       {/* User message */}
       <div className="flex flex-col items-end gap-[0.25rem] group mb-4">
         {attachedFile && <AttachmentChip filename={attachedFile} />}
+        {attachments.length > 0 && (
+          <div className="self-end flex flex-wrap justify-end gap-[0.35rem] max-w-[420px]">
+            {attachments.map((att, i) => (
+              <AttachmentChip key={`${att.name}-${i}`} filename={att.name} />
+            ))}
+          </div>
+        )}
         <ImageAttachments images={images} />
 
         {editing ? (
@@ -733,6 +757,30 @@ export default function MessagePair({
               onPreviewArtifact={onPreviewArtifact}
             />
           )}
+          {botImages.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-3">
+              {botImages.map((src, i) => (
+                <div
+                  key={i}
+                  className="relative group/img rounded-[0.8rem] overflow-hidden border border-border bg-bg-surface max-w-[420px]"
+                >
+                  <img
+                    src={src}
+                    alt={`Generated image ${i + 1}`}
+                    className="block max-w-full max-h-[420px] object-contain"
+                  />
+                  <a
+                    href={src}
+                    download={`generated-image-${pairIndex + 1}-${i + 1}.png`}
+                    title="Download image"
+                    className="absolute top-2 right-2 bg-black/65 hover:bg-black/85 text-white text-[0.72rem] rounded-md px-2 py-1 no-underline opacity-0 group-hover/img:opacity-100 transition-opacity"
+                  >
+                    Download
+                  </a>
+                </div>
+              ))}
+            </div>
+          )}
           {sources.length > 0 && <SourcesBar sources={sources} />}
           {!isStreaming && interrupted && (
             <div className="mt-2 mb-1">
@@ -741,28 +789,54 @@ export default function MessagePair({
               </span>
             </div>
           )}
-          {!isStreaming && botText && (
+          {!isStreaming && (botText || botImages.length > 0) && (
             <div
-              className={`flex flex-row items-center gap-[0.15rem] transition-opacity mt-[0.25rem] ${speaking || (versionInfo && versionInfo.total > 1) ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
+              className={`flex flex-row flex-wrap items-center gap-[0.15rem] transition-opacity mt-[0.25rem] ${speaking || interrupted || (versionInfo && versionInfo.total > 1) ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
             >
-              <ActionBtn
-                icon={<CopyIcon />}
-                title="Copy"
-                onClick={(e) => {
-                  void copyToClipboard(() => botText, e.currentTarget);
-                }}
-              />
-              <ActionBtn
-                icon={<SpeakerIcon />}
-                title={speaking ? "Stop" : "Play"}
-                active={speaking}
-                onClick={() => onSpeak(pairIndex, botText)}
-              />
+              {botText && (
+                <>
+                  <ActionBtn
+                    icon={<CopyIcon />}
+                    title="Copy"
+                    onClick={(e) => {
+                      void copyToClipboard(() => botText, e.currentTarget);
+                    }}
+                  />
+                  <ActionBtn
+                    icon={<SpeakerIcon />}
+                    title={speaking ? "Stop" : "Play"}
+                    active={speaking}
+                    onClick={() => onSpeak(pairIndex, botText)}
+                  />
+                </>
+              )}
               <ActionBtn
                 icon={<RetryIcon />}
                 title="Regenerate"
                 onClick={handleRetry}
               />
+              {onContinue && (interrupted || isLast) && botText && (
+                <button
+                  type="button"
+                  onClick={() => onContinue(pairIndex)}
+                  title="Continue generating"
+                  className="inline-flex items-center gap-1 bg-transparent hover:bg-bg-hover border border-transparent hover:border-border text-txt-dim hover:text-txt-primary text-[0.74rem] rounded-[0.4rem] px-[0.5rem] py-[0.3rem] cursor-pointer transition-colors"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="13"
+                    height="13"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <polygon points="5 3 19 12 5 21 5 3" />
+                  </svg>
+                  Continue
+                </button>
+              )}
               {onFork && (
                 <ActionBtn
                   icon={<ForkIcon />}
@@ -800,6 +874,11 @@ export default function MessagePair({
                     ›
                   </button>
                 </div>
+              )}
+              {model && (
+                <span className="ml-auto text-[0.7rem] text-txt-dim font-mono px-2 py-[0.15rem] rounded-md bg-bg-surface/70 border border-border/60 select-none">
+                  {model}
+                </span>
               )}
             </div>
           )}

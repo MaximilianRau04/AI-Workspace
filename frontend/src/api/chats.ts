@@ -4,6 +4,7 @@ import type {
   SharedChat,
   ChatSearchResult,
   ReasoningEffort,
+  TextAttachment,
 } from "../types";
 
 export async function getChats(
@@ -180,6 +181,91 @@ export async function switchChatVersion(
   return res.json() as Promise<ChatDetail>;
 }
 
+export async function importChats(
+  payload: unknown,
+): Promise<{ imported: number; ids: string[] }> {
+  const res = await fetch("/chats/import", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as {
+      detail?: string;
+    } | null;
+    throw new Error(body?.detail || `Import failed (${res.status})`);
+  }
+  return res.json() as Promise<{ imported: number; ids: string[] }>;
+}
+
+export function streamCompare(
+  presetId: string,
+  message: string,
+  history: { role: "user" | "assistant"; content: string }[],
+  signal: AbortSignal,
+  reasoningEffort: ReasoningEffort | null = null,
+): Promise<Response> {
+  const body: Record<string, unknown> = {
+    preset_id: presetId,
+    message,
+    history,
+  };
+  if (reasoningEffort !== null) body.reasoning_effort = reasoningEffort;
+  return fetch("/chats/compare", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+}
+
+export async function saveCompareChat(
+  messages: { role: "user" | "assistant"; content: string }[],
+  model: string,
+  title = "",
+): Promise<{ id: string; title: string }> {
+  const res = await fetch("/chats/compare/save", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages, model, title }),
+  });
+  if (!res.ok) throw new Error(`Could not save chat (${res.status})`);
+  return res.json() as Promise<{ id: string; title: string }>;
+}
+
+export function streamContinue(
+  chatId: string,
+  signal: AbortSignal,
+  options: {
+    partialReply?: string;
+    userMessage?: string;
+    webSearch?: boolean;
+    codeInterpreter?: boolean;
+    imageGeneration?: boolean;
+    mcpServers?: string[];
+    promptId?: string | null;
+    reasoningEffort?: ReasoningEffort | null;
+  } = {},
+): Promise<Response> {
+  const body: Record<string, unknown> = {
+    partial_reply: options.partialReply ?? "",
+    user_message: options.userMessage ?? "",
+    web_search: options.webSearch ?? false,
+    code_interpreter: options.codeInterpreter ?? false,
+    image_generation: options.imageGeneration ?? false,
+    mcp_servers: options.mcpServers ?? [],
+    prompt_id: options.promptId ?? null,
+  };
+  if (options.reasoningEffort != null)
+    body.reasoning_effort = options.reasoningEffort;
+  return fetch(`/chats/${chatId}/continue`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+}
+
 export function streamMessage(
   chatId: string,
   message: string,
@@ -192,13 +278,17 @@ export function streamMessage(
   mcpServers: string[] = [],
   promptId: string | null = null,
   reasoningEffort: ReasoningEffort | null = null,
+  imageGeneration: boolean = false,
+  textFiles: TextAttachment[] = [],
 ): Promise<Response> {
   const body: Record<string, unknown> = {
     message,
     attached_file: attachedFile ?? null,
     images,
+    text_files: textFiles,
     web_search: webSearch,
     code_interpreter: codeInterpreter,
+    image_generation: imageGeneration,
     mcp_servers: mcpServers,
     prompt_id: promptId,
   };

@@ -20,11 +20,18 @@ export interface VersionInfo {
   total: number;
 }
 
+export interface TextAttachment {
+  name: string;
+  content: string;
+}
+
 export interface MessagePart {
   role: "user" | "model";
   parts: string[];
   images?: string[];
+  attachments?: TextAttachment[];
   sources?: SourceItem[];
+  model?: string;
 }
 
 export interface Folder {
@@ -76,6 +83,9 @@ export interface ModelConfig {
   base_url: string;
   reasoning: boolean;
   reasoning_effort?: ReasoningEffort;
+  temperature?: number | null;
+  top_p?: number | null;
+  max_tokens?: number | null;
   presets: Preset[];
 }
 
@@ -87,6 +97,9 @@ export interface Preset {
   base_url: string;
   reasoning: boolean;
   reasoning_effort?: ReasoningEffort;
+  temperature?: number | null;
+  top_p?: number | null;
+  max_tokens?: number | null;
 }
 
 export interface Config {
@@ -196,7 +209,10 @@ export interface ChatPair {
   userText: string;
   attachedFile: string | null;
   images: string[];
+  attachments: TextAttachment[];
   botText: string;
+  botImages: string[];
+  model?: string;
   isStreaming: boolean;
   interrupted: boolean;
   thinkingText: string;

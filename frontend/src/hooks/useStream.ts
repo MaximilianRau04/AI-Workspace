@@ -1,5 +1,5 @@
 import { useRef, useCallback } from "react";
-import { streamMessage } from "../api/chats";
+import { streamContinue, streamMessage } from "../api/chats";
 import type {
   CodeResult,
   TokenUsage,
@@ -8,14 +8,17 @@ import type {
   SourceItem,
   VersionInfo,
   ReasoningEffort,
+  TextAttachment,
 } from "../types";
 
-interface StreamCallbacks {
+export interface StreamCallbacks {
   onChunk?: (char: string, fullText: string) => void;
   onThinking?: (chunk: string) => void;
   onSearching?: (query: string) => void;
   onExecuting?: (info: { language: string; code: string }) => void;
   onCodeResult?: (result: CodeResult) => void;
+  onImage?: (payload: { data_url: string; prompt?: string }) => void;
+  onMeta?: (payload: { model?: string; provider?: string }) => void;
   onSources?: (sources: SourceItem[]) => void;
   onVersions?: (versions: Record<string, VersionInfo>) => void;
   onDone?: (fullText: string) => void;
@@ -53,6 +56,22 @@ export function useStream(): {
     mcpServers?: string[],
     promptId?: string | null,
     reasoningEffort?: ReasoningEffort | null,
+    imageGeneration?: boolean,
+    textFiles?: TextAttachment[],
+  ) => Promise<void>;
+  continueStream: (
+    chatId: string,
+    callbacks: StreamCallbacks,
+    options?: {
+      partialReply?: string;
+      userMessage?: string;
+      webSearch?: boolean;
+      codeInterpreter?: boolean;
+      imageGeneration?: boolean;
+      mcpServers?: string[];
+      promptId?: string | null;
+      reasoningEffort?: ReasoningEffort | null;
+    },
   ) => Promise<void>;
   abort: () => void;
 } {
@@ -65,19 +84,10 @@ export function useStream(): {
     if (abortRef.current) abortRef.current.abort();
   }, []);
 
-  const stream = useCallback(
+  const consume = useCallback(
     async (
-      chatId: string,
-      message: string,
-      attachedFile: string | null,
-      images: string[],
-      pairIndex: number | null,
+      openRequest: (signal: AbortSignal) => Promise<Response>,
       callbacks: StreamCallbacks,
-      webSearch: boolean = false,
-      codeInterpreter: boolean = false,
-      mcpServers: string[] = [],
-      promptId: string | null = null,
-      reasoningEffort: ReasoningEffort | null = null,
     ): Promise<void> => {
       const {
         onChunk,
@@ -85,6 +95,8 @@ export function useStream(): {
         onSearching,
         onExecuting,
         onCodeResult,
+        onImage,
+        onMeta,
         onSources,
         onVersions,
         onDone,
@@ -106,19 +118,7 @@ export function useStream(): {
       }
 
       try {
-        const res = await streamMessage(
-          chatId,
-          message,
-          attachedFile,
-          images,
-          pairIndex,
-          controller.signal,
-          webSearch,
-          codeInterpreter,
-          mcpServers,
-          promptId,
-          reasoningEffort,
-        );
+        const res = await openRequest(controller.signal);
 
         if (!res.ok) {
           const body = (await res.json().catch(() => null)) as {
@@ -206,6 +206,16 @@ export function useStream(): {
               eventType = "message";
               continue;
             }
+            if (eventType === "image") {
+              onImage?.(payload as { data_url: string; prompt?: string });
+              eventType = "message";
+              continue;
+            }
+            if (eventType === "meta") {
+              onMeta?.(payload as { model?: string; provider?: string });
+              eventType = "message";
+              continue;
+            }
             if (eventType === "sources") {
               onSources?.(payload as SourceItem[]);
               eventType = "message";
@@ -264,5 +274,67 @@ export function useStream(): {
     [],
   );
 
-  return { stream, abort };
+  const stream = useCallback(
+    async (
+      chatId: string,
+      message: string,
+      attachedFile: string | null,
+      images: string[],
+      pairIndex: number | null,
+      callbacks: StreamCallbacks,
+      webSearch: boolean = false,
+      codeInterpreter: boolean = false,
+      mcpServers: string[] = [],
+      promptId: string | null = null,
+      reasoningEffort: ReasoningEffort | null = null,
+      imageGeneration: boolean = false,
+      textFiles: TextAttachment[] = [],
+    ): Promise<void> => {
+      await consume(
+        (signal) =>
+          streamMessage(
+            chatId,
+            message,
+            attachedFile,
+            images,
+            pairIndex,
+            signal,
+            webSearch,
+            codeInterpreter,
+            mcpServers,
+            promptId,
+            reasoningEffort,
+            imageGeneration,
+            textFiles,
+          ),
+        callbacks,
+      );
+    },
+    [consume],
+  );
+
+  const continueStream = useCallback(
+    async (
+      chatId: string,
+      callbacks: StreamCallbacks,
+      options?: {
+        partialReply?: string;
+        userMessage?: string;
+        webSearch?: boolean;
+        codeInterpreter?: boolean;
+        imageGeneration?: boolean;
+        mcpServers?: string[];
+        promptId?: string | null;
+        reasoningEffort?: ReasoningEffort | null;
+      },
+    ): Promise<void> => {
+      await consume(
+        (signal) => streamContinue(chatId, signal, options),
+        callbacks,
+      );
+    },
+    [consume],
+  );
+
+  return { stream, continueStream, abort };
 }
